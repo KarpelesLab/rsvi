@@ -81,7 +81,7 @@ jobs:
         with:
           image: ghcr.io/karpeleslab/fullrust:latest
           target: ${{ matrix.target }}
-          args: --release --locked --bin rsvi
+          args: --release --bin rsvi
       - name: Check the binary is static
         run: |
           f=target/${{ matrix.target }}/release/rsvi
