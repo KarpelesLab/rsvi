@@ -5,6 +5,23 @@ A vim-style modal text editor for the terminal, written in Rust.
 Keyboard only: rsvi never asks the terminal for mouse events, and discards
 any it is sent.
 
+## Install
+
+[Releases](https://github.com/KarpelesLab/rsvi/releases) carry ready-made
+binaries:
+
+- Linux (x86_64, aarch64, i686, armv7): static, libc-free binaries built with
+  [fullrust](https://github.com/KarpelesLab/fullrust). They need no glibc or
+  any other library and run on any Linux kernel.
+- macOS (aarch64, x86_64).
+
+```bash
+v=v0.1.0  # the release to install
+curl -fL "https://github.com/KarpelesLab/rsvi/releases/download/$v/rsvi-$v-linux-x86_64.tar.gz" | tar xz rsvi
+```
+
+`SHA256SUMS` in each release lists the checksums of the archives.
+
 ## Build
 
     cargo build --release

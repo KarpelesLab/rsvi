@@ -1,0 +1,4 @@
+[workspace]
+# Releases are a git tag and a GitHub Release carrying the binaries. Set
+# this to true to also publish the crate to crates.io.
+publish = false
