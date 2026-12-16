@@ -87,7 +87,11 @@ impl Key {
             Key::Backspace => "<BS>".into(),
             Key::F(n) => format!("<F{n}>"),
             k => {
-                let name = SPECIAL.iter().find(|s| s.0 == k).map(|s| s.1).unwrap_or("?");
+                let name = SPECIAL
+                    .iter()
+                    .find(|s| s.0 == k)
+                    .map(|s| s.1)
+                    .unwrap_or("?");
                 format!("<{name}>")
             }
         }
@@ -135,10 +139,9 @@ fn named(name: &str) -> Option<Vec<Key>> {
                     '[' => Key::Esc,
                     _ => Key::Ctrl(c),
                 }
-            } else if let Some(r) = l.strip_prefix('f') {
-                Key::F(r.parse().ok()?)
             } else {
-                return None;
+                let r = l.strip_prefix('f')?;
+                Key::F(r.parse().ok()?)
             }
         }
     };
@@ -175,15 +178,32 @@ mod tests {
     fn notation() {
         assert_eq!(
             parse_keys("j<Esc><C-w>x<lt>"),
-            vec![Key::Char('j'), Key::Esc, Key::Ctrl('w'), Key::Char('x'), Key::Char('<')]
+            vec![
+                Key::Char('j'),
+                Key::Esc,
+                Key::Ctrl('w'),
+                Key::Char('x'),
+                Key::Char('<')
+            ]
         );
         assert_eq!(parse_keys("<Nop>"), vec![]);
-        assert_eq!(parse_keys("a<b"), vec![Key::Char('a'), Key::Char('<'), Key::Char('b')]);
+        assert_eq!(
+            parse_keys("a<b"),
+            vec![Key::Char('a'), Key::Char('<'), Key::Char('b')]
+        );
     }
 
     #[test]
     fn register_roundtrip() {
-        for k in [Key::Esc, Key::Ctrl('w'), Key::Up, Key::F(5), Key::Char('é'), Key::Ctrl('^'), Key::Paste] {
+        for k in [
+            Key::Esc,
+            Key::Ctrl('w'),
+            Key::Up,
+            Key::F(5),
+            Key::Char('é'),
+            Key::Ctrl('^'),
+            Key::Paste,
+        ] {
             assert_eq!(Key::from_char(k.to_char()), k);
         }
     }

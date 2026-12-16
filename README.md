@@ -2,7 +2,8 @@
 
 A vim-style modal text editor for the terminal, written in Rust.
 
-Keyboard only: rsvi never asks the terminal for mouse events.
+Keyboard only: rsvi never asks the terminal for mouse events, and discards
+any it is sent.
 
 ## Build
 
@@ -11,4 +12,59 @@ Keyboard only: rsvi never asks the terminal for mouse events.
 Requires Rust 1.95 or later. Runs on Linux and macOS.
 
 The terminal layer (raw mode, input decoding, rendering) is written from
-scratch on top of [oscall](https://github.com/KarpelesLab/oscall).
+scratch on top of [oscall](https://github.com/KarpelesLab/oscall); there is
+no curses or terminal library underneath. The only other dependencies are
+`regex` and `unicode-width`.
+
+## Usage
+
+    rsvi [options] [file ...]
+
+    +N              start at line N (+ alone: last line)
+    +/pattern       start at the first match of pattern
+    +cmd, -c cmd    run an ex command after loading the first file
+    -R              open files read-only
+    -u file         use this rc file (-u NONE: none)
+    -               read text from standard input
+
+Type `:help` inside the editor for the command reference.
+
+## What is there
+
+- Normal, insert, replace, visual (character, line, block) and command-line
+  modes; counts, registers, marks, the jump list.
+- Operators `d c y > < g~ gu gU g? gq !` with motions and the text objects
+  `iw aw iW aW ip ap i" a" i' a' i( a( i[ a[ i{ a{ i< a<`.
+- Undo and redo without limit, `.` repeat, macros (`q`, `@`).
+- Search with `/ ? n N * #`, and `:s`, `:g`, `:v` using Vim pattern syntax.
+- Ex commands with ranges: `:w :q :e :r :d :m :t :j :normal :sort :!` and more.
+- Several buffers, horizontal and vertical splits.
+- Syntax highlighting for Rust, C/C++, Go, Python, JavaScript/TypeScript,
+  shell, Makefile, TOML, JSON, YAML, Markdown and Vim script.
+- The system clipboard as registers `"+` and `"*` (through `wl-copy`,
+  `xclip`, `xsel` or `pbcopy`, whichever is installed).
+- Mappings (`:map`, `:nmap`, `:vmap`, `:imap`) and options (`:set`).
+- UTF-8, wide and combining characters; Latin-1 and CRLF files are kept as
+  they are.
+
+## Configuration
+
+Ex commands are read at startup from `~/.rsvirc`, or from
+`$XDG_CONFIG_HOME/rsvi/rsvirc`. For example:
+
+    set number autoindent
+    set expandtab shiftwidth=4 softtabstop=4
+    set hlsearch incsearch ignorecase smartcase
+    nmap Q :q<CR>
+    imap jk <Esc>
+
+The defaults follow classic Vim: no autoindent, no search highlighting,
+8-column tabs.
+
+## Not supported
+
+- The mouse, by design.
+- Back references inside a pattern, `\zs`, `\ze` and lookaround (patterns
+  are translated for the `regex` crate). `\1` in a `:s` replacement works.
+- The `=` operator, sentence motions (`(` `)`), tag text objects, folds,
+  tab pages, Vim script.

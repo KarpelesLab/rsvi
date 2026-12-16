@@ -1,0 +1,88 @@
+# rsvi quick reference                      (:q closes this window)
+
+rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
+
+## Modes
+
+    i a I A o O     insert before/after cursor, at line start/end, open line
+    R               replace mode
+    v V Ctrl-v      visual: characters, lines, block
+    :               command line        / ?   search forward / backward
+    Esc             back to normal mode
+
+## Motions (take a count)
+
+    h j k l         left, down, up, right (arrow keys work too)
+    w b e ge        word forward / back / end   (W B E gE: WORDS)
+    0 ^ $ g_ |      line start, first non-blank, line end, last non-blank, column
+    gg G {n}G       first line, last line, line n      {n}%  n percent
+    f t F T ; ,     find character on the line, repeat, repeat reversed
+    % { }           matching bracket, paragraph back / forward
+    H M L           top, middle, bottom of the window
+    n N * #         next / previous match, search word under cursor
+    'a `a           jump to mark a (line / exact)      ''  previous position
+    Ctrl-o Tab      older / newer position in the jump list
+
+## Operators (operator + motion or text object; doubled = whole line)
+
+    d c y           delete, change, yank
+    > <             shift right / left
+    g~ gu gU g?     toggle case, lowercase, uppercase, rot13
+    gq              re-wrap to 'textwidth'      !   filter through a command
+    Text objects: iw aw iW aW ip ap i" a" i' a' i` a` i( a( i[ a[ i{ a{ i< a<
+
+## Editing
+
+    x X D C s S Y   delete char, back, to end; change to end, char, line; yank line
+    p P gp gP       put after / before
+    r ~ J gJ        replace char, toggle case, join lines
+    u Ctrl-r .      undo, redo, repeat last change
+    Ctrl-a Ctrl-x   add / subtract from the number under the cursor
+    "x              use register x for the next delete, yank or put
+                    ("+ is the system clipboard, "_ the black hole)
+    q{a-z} q @a @@  record a macro, stop, play, play again
+    ma              set mark a
+
+## Insert mode
+
+    Ctrl-w Ctrl-u   delete word / line before the cursor
+    Ctrl-t Ctrl-d   indent / dedent      Ctrl-r x   insert register x
+    Ctrl-n Ctrl-p   complete word        Ctrl-v     insert next key literally
+    Ctrl-o          run one normal mode command
+
+## Scrolling and windows
+
+    Ctrl-e Ctrl-y   scroll a line        Ctrl-d Ctrl-u   half a page
+    Ctrl-f Ctrl-b   a page               zt zz zb        cursor line to top/middle/bottom
+    Ctrl-w s v      split below / beside          Ctrl-w h j k l w   move between windows
+    Ctrl-w c o      close this window / all others
+    Ctrl-^          alternate buffer    Ctrl-z suspend    Ctrl-g file info    ga character info
+
+## Command line
+
+    :w :w file :wq :x ZZ      write         :q :q! :qa ZQ          quit
+    :e file  :e!  :r file  :r !cmd          edit, reload, read a file or command output
+    :ls :b N :bn :bp :bd      buffers       :sp :vs :new :close :only   windows
+    :{range}s/pat/rep/[gci]   substitute    & repeats it, :%&& on all lines
+    :{range}g/pat/cmd  :v/pat/cmd           run cmd on matching / non-matching lines
+    :{range}d  y  m{addr}  t{addr}  j  >  <  normal {keys}  sort [n][u][i]  retab
+    :!cmd  :{range}!cmd  :sh                shell command, filter, shell
+    :set opt  noopt  opt?  opt=val          options (:set shows them all)
+    :map :nmap :vmap :imap {lhs} {rhs}      mappings (never recursive); :unmap
+    :noh :reg :marks :pwd :cd :source file :syntax on|off :help
+
+    Ranges:  %  .  $  N  'a  /pat/  ?pat?  with +N -N, e.g.  :.,$d   :'<,'>s/a/b/g
+
+## Patterns
+
+Vim syntax: \( \) \| \+ \? \= \{n,m} \< \> . * [] ^ $ \d \w \s \a \l \u \x
+\c ignores case, \v switches to very-magic. Not supported: back references
+in a pattern, \zs, \ze, lookaround.
+
+## Options
+
+    autoindent expandtab hidden hlsearch ignorecase incsearch laststatus list
+    number relativenumber ruler scrolloff shiftwidth showcmd showmode smartcase
+    softtabstop syntax tabstop textwidth wrap wrapscan   filetype fileformat
+
+Startup commands are read from ~/.rsvirc (or $XDG_CONFIG_HOME/rsvi/rsvirc).

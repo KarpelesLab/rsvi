@@ -171,11 +171,17 @@ impl Buffer {
     }
 
     pub fn next_col(&self, line: usize, col: usize) -> usize {
-        col + self.lines[line][col..].chars().next().map_or(0, char::len_utf8)
+        col + self.lines[line][col..]
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8)
     }
 
     pub fn prev_col(&self, line: usize, col: usize) -> usize {
-        self.lines[line][..col].char_indices().next_back().map_or(0, |(i, _)| i)
+        self.lines[line][..col]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i)
     }
 
     pub fn char_at(&self, p: Pos) -> Option<char> {
@@ -318,7 +324,11 @@ impl Buffer {
         }
         let n = text.matches('\n').count();
         if n > 0 {
-            let from = if pos.col == 0 && text.ends_with('\n') { pos.line } else { pos.line + 1 };
+            let from = if pos.col == 0 && text.ends_with('\n') {
+                pos.line
+            } else {
+                pos.line + 1
+            };
             self.shift_marks(from, n);
         }
         let end = self.raw_insert(pos, text);
@@ -329,7 +339,11 @@ impl Buffer {
             last.inserted.push_str(text);
             return end;
         }
-        self.cur.push(Change { pos, removed: String::new(), inserted: text.to_string() });
+        self.cur.push(Change {
+            pos,
+            removed: String::new(),
+            inserted: text.to_string(),
+        });
         end
     }
 
@@ -351,7 +365,11 @@ impl Buffer {
     fn delete_rec(&mut self, s: Pos, e: Pos) -> String {
         let t = self.raw_delete(s, e);
         self.marks.insert('.', s);
-        self.cur.push(Change { pos: s, removed: t.clone(), inserted: String::new() });
+        self.cur.push(Change {
+            pos: s,
+            removed: t.clone(),
+            inserted: String::new(),
+        });
         t
     }
 
@@ -505,7 +523,11 @@ impl Buffer {
     }
 
     /// Writes the buffer (or a line range) and returns (lines, bytes).
-    pub fn write(&mut self, path: &Path, range: Option<(usize, usize)>) -> io::Result<(usize, usize)> {
+    pub fn write(
+        &mut self,
+        path: &Path,
+        range: Option<(usize, usize)>,
+    ) -> io::Result<(usize, usize)> {
         let (a, b) = range.unwrap_or((0, self.last()));
         let bytes = self.serialize(a, b);
         std::fs::write(path, &bytes)?;
@@ -520,7 +542,9 @@ impl Buffer {
     /// True when the file changed on disk since it was read or written.
     pub fn changed_on_disk(&self) -> bool {
         match (&self.path, self.mtime) {
-            (Some(p), Some(t)) => std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m != t),
+            (Some(p), Some(t)) => std::fs::metadata(p)
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m != t),
             _ => false,
         }
     }

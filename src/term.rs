@@ -34,12 +34,24 @@ pub struct Style {
 }
 
 impl Style {
-    pub const NONE: Style = Style { fg: None, bg: None, attr: 0 };
+    pub const NONE: Style = Style {
+        fg: None,
+        bg: None,
+        attr: 0,
+    };
     pub const fn fg(c: u8) -> Style {
-        Style { fg: Some(c), bg: None, attr: 0 }
+        Style {
+            fg: Some(c),
+            bg: None,
+            attr: 0,
+        }
     }
     pub const fn attr(a: u8) -> Style {
-        Style { fg: None, bg: None, attr: a }
+        Style {
+            fg: None,
+            bg: None,
+            attr: a,
+        }
     }
     pub const fn with(mut self, a: u8) -> Style {
         self.attr |= a;
@@ -55,7 +67,11 @@ struct Cell {
     style: Style,
 }
 
-const BLANK: Cell = Cell { ch: ' ', comb: '\0', style: Style::NONE };
+const BLANK: Cell = Cell {
+    ch: ' ',
+    comb: '\0',
+    style: Style::NONE,
+};
 
 pub enum Input {
     Key(Key),
@@ -113,10 +129,11 @@ pub fn emergency_restore() {
 }
 
 pub struct Term {
-    tty: File,
+    /// `None` when running headless (tests).
+    tty: Option<File>,
     saved: Option<Termios>,
-    pipe_r: OwnedHandle,
-    _pipe_w: OwnedHandle,
+    pipe_r: Option<OwnedHandle>,
+    _pipe_w: Option<OwnedHandle>,
     inbuf: VecDeque<u8>,
     pending: VecDeque<Input>,
     pub w: usize,
@@ -140,13 +157,17 @@ impl Term {
         WINCH_FD.store(pipe_w.as_raw(), Ordering::Relaxed);
         // SAFETY: the handler only performs a write system call.
         unsafe {
-            signals::set_signal_handler(signals::SIGWINCH, on_winch, signals::HandlerFlags::RESTART)?;
+            signals::set_signal_handler(
+                signals::SIGWINCH,
+                on_winch,
+                signals::HandlerFlags::RESTART,
+            )?;
         }
         let mut t = Term {
-            tty,
+            tty: Some(tty),
             saved: None,
-            pipe_r,
-            _pipe_w: pipe_w,
+            pipe_r: Some(pipe_r),
+            _pipe_w: Some(pipe_w),
             inbuf: VecDeque::new(),
             pending: VecDeque::new(),
             w: 80,
@@ -160,8 +181,49 @@ impl Term {
         Ok(t)
     }
 
+    /// A terminal that draws into memory only and never has input.
+    #[cfg(test)]
+    pub fn headless(w: usize, h: usize) -> Term {
+        Term {
+            tty: None,
+            saved: None,
+            pipe_r: None,
+            _pipe_w: None,
+            inbuf: VecDeque::new(),
+            pending: VecDeque::new(),
+            w,
+            h,
+            cells: vec![BLANK; w * h],
+            prev: vec![BLANK; w * h],
+            force: true,
+            shape: None,
+        }
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.tty.is_none()
+    }
+
+    /// The text of one screen row of the current frame.
+    #[cfg(test)]
+    pub fn row_text(&self, y: usize) -> String {
+        self.cells[y * self.w..(y + 1) * self.w]
+            .iter()
+            .filter(|c| c.ch != '\0')
+            .map(|c| c.ch)
+            .collect()
+    }
+
+    fn write(&mut self, data: &[u8]) {
+        if let Some(t) = &mut self.tty {
+            let _ = t.write_all(data);
+            let _ = t.flush();
+        }
+    }
+
     fn update_size(&mut self) {
-        if let Ok(sz) = oscall::io::terminal_size(&self.tty)
+        let Some(tty) = &self.tty else { return };
+        if let Ok(sz) = oscall::io::terminal_size(tty)
             && sz.columns() > 0
             && sz.rows() > 0
         {
@@ -175,30 +237,32 @@ impl Term {
 
     /// Switches to raw mode and the alternate screen.
     pub fn enter(&mut self) {
+        let Some(tty) = &self.tty else { return };
         if self.saved.is_none()
-            && let Ok(saved) = termios::tcgetattr(&self.tty)
+            && let Ok(saved) = termios::tcgetattr(tty)
         {
             let mut raw = saved;
             termios::cfmakeraw(&mut raw);
             raw.c_cc[termios::VMIN] = 1;
             raw.c_cc[termios::VTIME] = 0;
-            let _ = termios::tcsetattr(&self.tty, termios::TCSADRAIN, &raw);
+            let _ = termios::tcsetattr(tty, termios::TCSADRAIN, &raw);
             self.saved = Some(saved);
             if let Ok(mut g) = RESTORE.lock() {
-                *g = Some((oscall::AsHandle::as_handle(&self.tty).as_raw(), saved));
+                *g = Some((oscall::AsHandle::as_handle(tty).as_raw(), saved));
             }
         }
-        let _ = self.tty.write_all(ENTER.as_bytes());
+        self.write(ENTER.as_bytes());
         self.shape = None;
         self.update_size();
     }
 
     /// Restores the terminal (used on exit, suspend and for `:!`).
     pub fn leave(&mut self) {
-        let _ = self.tty.write_all(LEAVE.as_bytes());
-        let _ = self.tty.flush();
-        if let Some(saved) = self.saved.take() {
-            let _ = termios::tcsetattr(&self.tty, termios::TCSADRAIN, &saved);
+        self.write(LEAVE.as_bytes());
+        if let Some(saved) = self.saved.take()
+            && let Some(tty) = &self.tty
+        {
+            let _ = termios::tcsetattr(tty, termios::TCSADRAIN, &saved);
         }
         if let Ok(mut g) = RESTORE.lock() {
             *g = None;
@@ -207,10 +271,11 @@ impl Term {
 
     /// In cooked mode: waits for the user to press Enter.
     pub fn wait_enter(&mut self, prompt: &str) {
-        let _ = self.tty.write_all(prompt.as_bytes());
+        self.write(prompt.as_bytes());
+        let Some(tty) = &self.tty else { return };
         let mut b = [0u8; 64];
         loop {
-            match oscall::io::read(&self.tty, &mut b) {
+            match oscall::io::read(tty, &mut b) {
                 Ok(0) => break,
                 Ok(n) if b[..n].contains(&b'\n') || b[..n].contains(&b'\r') => break,
                 Ok(_) => {}
@@ -233,10 +298,13 @@ impl Term {
 
     fn fill(&mut self, timeout: Option<Duration>) -> Fill {
         loop {
+            let (Some(tty), Some(pipe_r)) = (&self.tty, &self.pipe_r) else {
+                return Fill::Timeout;
+            };
             let (tr, pr) = {
                 let mut entries = [
-                    event::unix::poll_entry(&self.tty, Interest::READABLE),
-                    event::unix::poll_entry(&self.pipe_r, Interest::READABLE),
+                    event::unix::poll_entry(tty, Interest::READABLE),
+                    event::unix::poll_entry(pipe_r, Interest::READABLE),
                 ];
                 match event::poll(&mut entries, timeout) {
                     Ok(0) => return Fill::Timeout,
@@ -248,14 +316,14 @@ impl Term {
             };
             if pr.is_readable() {
                 let mut b = [0u8; 64];
-                while matches!(oscall::io::read(&self.pipe_r, &mut b), Ok(n) if n > 0) {}
+                while matches!(oscall::io::read(pipe_r, &mut b), Ok(n) if n > 0) {}
                 self.update_size();
                 self.pending.push_back(Input::Resize);
                 return Fill::Resize;
             }
             if tr.is_readable() {
                 let mut b = [0u8; 4096];
-                match oscall::io::read(&self.tty, &mut b) {
+                match oscall::io::read(tty, &mut b) {
                     Ok(0) => self.fatal(),
                     Ok(n) => {
                         self.inbuf.extend(&b[..n]);
@@ -320,7 +388,9 @@ impl Term {
     }
 
     fn parse(&mut self) {
-        let Some(b) = self.inbuf.pop_front() else { return };
+        let Some(b) = self.inbuf.pop_front() else {
+            return;
+        };
         match b {
             0x1b => self.parse_esc(),
             0x00 => self.key(Key::Ctrl('@')),
@@ -343,7 +413,10 @@ impl Term {
                         bytes.push(self.inbuf[i]);
                     }
                 }
-                match std::str::from_utf8(&bytes).ok().and_then(|s| s.chars().next()) {
+                match std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|s| s.chars().next())
+                {
                     Some(c) => {
                         self.inbuf.drain(..len - 1);
                         self.key(Key::Char(c));
@@ -392,7 +465,11 @@ impl Term {
             }
             params.push(c as char);
         };
-        let first: u32 = params.split(';').next().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let first: u32 = params
+            .split(';')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(0);
         if fin == b'M' && params.is_empty() {
             // Legacy mouse report from a terminal we never asked: drop it.
             if self.need(3, ESC_WAIT) {
@@ -435,13 +512,17 @@ impl Term {
                 data.push(b);
                 if data.ends_with(END) {
                     data.truncate(data.len() - END.len());
-                    let text = String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n");
+                    let text = String::from_utf8_lossy(&data)
+                        .replace("\r\n", "\n")
+                        .replace('\r', "\n");
                     self.pending.push_back(Input::Paste(text));
                     return;
                 }
             }
         }
-        let text = String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n");
+        let text = String::from_utf8_lossy(&data)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         self.pending.push_back(Input::Paste(text));
     }
 
@@ -457,7 +538,11 @@ impl Term {
         if y >= self.h || x >= self.w {
             return 0;
         }
-        let ch = if (ch as u32) < 0x20 || ch == '\x7f' { '?' } else { ch };
+        let ch = if (ch as u32) < 0x20 || ch == '\x7f' {
+            '?'
+        } else {
+            ch
+        };
         let w = char_cells(ch);
         let i = y * self.w + x;
         if w == 0 {
@@ -468,12 +553,24 @@ impl Term {
         }
         if w == 2 {
             if x + 1 >= self.w {
-                self.cells[i] = Cell { ch: ' ', comb: '\0', style };
+                self.cells[i] = Cell {
+                    ch: ' ',
+                    comb: '\0',
+                    style,
+                };
                 return 1;
             }
-            self.cells[i + 1] = Cell { ch: '\0', comb: '\0', style };
+            self.cells[i + 1] = Cell {
+                ch: '\0',
+                comb: '\0',
+                style,
+            };
         }
-        self.cells[i] = Cell { ch, comb: '\0', style };
+        self.cells[i] = Cell {
+            ch,
+            comb: '\0',
+            style,
+        };
         w
     }
 
@@ -485,7 +582,14 @@ impl Term {
     }
 
     /// Draws a string clipped at `max_x`; returns the column after it.
-    pub fn put_str(&mut self, mut x: usize, y: usize, s: &str, style: Style, max_x: usize) -> usize {
+    pub fn put_str(
+        &mut self,
+        mut x: usize,
+        y: usize,
+        s: &str,
+        style: Style,
+        max_x: usize,
+    ) -> usize {
         for c in s.chars() {
             let c = if c == '\t' { ' ' } else { c };
             if x + char_cells(c).max(1) > max_x.min(self.w) {
@@ -541,8 +645,7 @@ impl Term {
             let _ = write!(out, "\x1b[{};{}H\x1b[?25h", y + 1, x + 1);
         }
         out.push_str("\x1b[?2026l");
-        let _ = self.tty.write_all(out.as_bytes());
-        let _ = self.tty.flush();
+        self.write(out.as_bytes());
         self.prev.copy_from_slice(&self.cells);
         self.force = false;
     }
@@ -567,7 +670,13 @@ fn final_key(c: u8) -> Option<Key> {
 
 fn sgr(out: &mut String, s: Style) {
     out.push_str("\x1b[0");
-    for (bit, code) in [(BOLD, 1), (DIM, 2), (ITALIC, 3), (UNDERLINE, 4), (REVERSE, 7)] {
+    for (bit, code) in [
+        (BOLD, 1),
+        (DIM, 2),
+        (ITALIC, 3),
+        (UNDERLINE, 4),
+        (REVERSE, 7),
+    ] {
         if s.attr & bit != 0 {
             let _ = write!(out, ";{code}");
         }

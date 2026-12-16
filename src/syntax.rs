@@ -39,7 +39,12 @@ pub struct StrDef {
 }
 
 const fn sd(open: &'static str, close: &'static str, multiline: bool, escape: bool) -> StrDef {
-    StrDef { open, close, multiline, escape }
+    StrDef {
+        open,
+        close,
+        multiline,
+        escape,
+    }
 }
 
 /// `#` at the start of a line begins a preprocessor directive.
@@ -74,17 +79,88 @@ pub struct Lang {
 
 const C_STRINGS: &[StrDef] = &[sd("\"", "\"", false, true), sd("'", "'", false, true)];
 const C_KEYWORDS: &[&str] = &[
-    "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern", "for", "goto",
-    "if", "inline", "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef",
-    "union", "volatile", "while", "class", "namespace", "template", "typename", "public", "private",
-    "protected", "virtual", "override", "final", "new", "delete", "try", "catch", "throw", "using",
-    "operator", "friend", "explicit", "constexpr", "noexcept", "this", "static_cast", "dynamic_cast",
-    "const_cast", "reinterpret_cast", "decltype", "mutable",
+    "auto",
+    "break",
+    "case",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "enum",
+    "extern",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "register",
+    "restrict",
+    "return",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "volatile",
+    "while",
+    "class",
+    "namespace",
+    "template",
+    "typename",
+    "public",
+    "private",
+    "protected",
+    "virtual",
+    "override",
+    "final",
+    "new",
+    "delete",
+    "try",
+    "catch",
+    "throw",
+    "using",
+    "operator",
+    "friend",
+    "explicit",
+    "constexpr",
+    "noexcept",
+    "this",
+    "static_cast",
+    "dynamic_cast",
+    "const_cast",
+    "reinterpret_cast",
+    "decltype",
+    "mutable",
 ];
 const C_TYPES: &[&str] = &[
-    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "size_t",
-    "ssize_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-    "uintptr_t", "intptr_t", "off_t", "FILE", "wchar_t", "string", "vector",
+    "void",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+    "signed",
+    "unsigned",
+    "bool",
+    "size_t",
+    "ssize_t",
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+    "uintptr_t",
+    "intptr_t",
+    "off_t",
+    "FILE",
+    "wchar_t",
+    "string",
+    "vector",
 ];
 
 pub static LANGS: &[Lang] = &[
@@ -102,13 +178,14 @@ pub static LANGS: &[Lang] = &[
             sd("\"", "\"", true, true),
         ],
         keywords: &[
-            "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
-            "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
-            "return", "self", "static", "struct", "super", "trait", "type", "unsafe", "use", "where", "while",
+            "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
+            "extern", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move",
+            "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "type",
+            "unsafe", "use", "where", "while",
         ],
         types: &[
-            "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
-            "i128", "isize", "f32", "f64", "Self",
+            "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32",
+            "i64", "i128", "isize", "f32", "f64", "Self",
         ],
         consts: &["true", "false", "None", "Some", "Ok", "Err"],
         flags: RUST | UPPER_TYPES | FUNCS,
@@ -133,15 +210,59 @@ pub static LANGS: &[Lang] = &[
         line_comments: &["//"],
         block: Some(("/*", "*/")),
         nested: false,
-        strings: &[sd("`", "`", true, false), sd("\"", "\"", false, true), sd("'", "'", false, true)],
+        strings: &[
+            sd("`", "`", true, false),
+            sd("\"", "\"", false, true),
+            sd("'", "'", false, true),
+        ],
         keywords: &[
-            "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for",
-            "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select",
-            "struct", "switch", "type", "var",
+            "break",
+            "case",
+            "chan",
+            "const",
+            "continue",
+            "default",
+            "defer",
+            "else",
+            "fallthrough",
+            "for",
+            "func",
+            "go",
+            "goto",
+            "if",
+            "import",
+            "interface",
+            "map",
+            "package",
+            "range",
+            "return",
+            "select",
+            "struct",
+            "switch",
+            "type",
+            "var",
         ],
         types: &[
-            "bool", "byte", "rune", "string", "error", "int", "int8", "int16", "int32", "int64", "uint",
-            "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "complex64", "complex128",
+            "bool",
+            "byte",
+            "rune",
+            "string",
+            "error",
+            "int",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint",
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "uintptr",
+            "float32",
+            "float64",
+            "complex64",
+            "complex128",
             "any",
         ],
         consts: &["true", "false", "nil", "iota"],
@@ -161,11 +282,14 @@ pub static LANGS: &[Lang] = &[
             sd("'", "'", false, true),
         ],
         keywords: &[
-            "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
-            "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
-            "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "match", "case",
+            "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+            "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in",
+            "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+            "with", "yield", "match", "case",
         ],
-        types: &["int", "float", "str", "bytes", "bool", "list", "dict", "set", "tuple", "object"],
+        types: &[
+            "int", "float", "str", "bytes", "bool", "list", "dict", "set", "tuple", "object",
+        ],
         consts: &["True", "False", "None", "self"],
         flags: FUNCS,
     },
@@ -176,15 +300,66 @@ pub static LANGS: &[Lang] = &[
         line_comments: &["//"],
         block: Some(("/*", "*/")),
         nested: false,
-        strings: &[sd("`", "`", true, true), sd("\"", "\"", false, true), sd("'", "'", false, true)],
-        keywords: &[
-            "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-            "delete", "do", "else", "export", "extends", "finally", "for", "from", "function", "if", "import",
-            "in", "instanceof", "let", "new", "of", "return", "static", "super", "switch", "this", "throw",
-            "try", "typeof", "var", "void", "while", "with", "yield", "interface", "type", "enum", "implements",
-            "namespace", "declare", "readonly", "as", "public", "private", "protected",
+        strings: &[
+            sd("`", "`", true, true),
+            sd("\"", "\"", false, true),
+            sd("'", "'", false, true),
         ],
-        types: &["string", "number", "boolean", "any", "unknown", "never", "object", "symbol", "bigint"],
+        keywords: &[
+            "async",
+            "await",
+            "break",
+            "case",
+            "catch",
+            "class",
+            "const",
+            "continue",
+            "debugger",
+            "default",
+            "delete",
+            "do",
+            "else",
+            "export",
+            "extends",
+            "finally",
+            "for",
+            "from",
+            "function",
+            "if",
+            "import",
+            "in",
+            "instanceof",
+            "let",
+            "new",
+            "of",
+            "return",
+            "static",
+            "super",
+            "switch",
+            "this",
+            "throw",
+            "try",
+            "typeof",
+            "var",
+            "void",
+            "while",
+            "with",
+            "yield",
+            "interface",
+            "type",
+            "enum",
+            "implements",
+            "namespace",
+            "declare",
+            "readonly",
+            "as",
+            "public",
+            "private",
+            "protected",
+        ],
+        types: &[
+            "string", "number", "boolean", "any", "unknown", "never", "object", "symbol", "bigint",
+        ],
         consts: &["true", "false", "null", "undefined", "NaN", "Infinity"],
         flags: FUNCS | UPPER_TYPES,
     },
@@ -197,9 +372,9 @@ pub static LANGS: &[Lang] = &[
         nested: false,
         strings: &[sd("\"", "\"", true, true), sd("'", "'", true, false)],
         keywords: &[
-            "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in",
-            "function", "return", "local", "export", "readonly", "declare", "set", "unset", "shift", "exit",
-            "break", "continue", "source", "eval", "exec", "trap",
+            "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
+            "esac", "in", "function", "return", "local", "export", "readonly", "declare", "set",
+            "unset", "shift", "exit", "break", "continue", "source", "eval", "exec", "trap",
         ],
         types: &[],
         consts: &["true", "false"],
@@ -213,7 +388,10 @@ pub static LANGS: &[Lang] = &[
         block: None,
         nested: false,
         strings: &[sd("\"", "\"", false, true), sd("'", "'", false, false)],
-        keywords: &["ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "define", "endef", "export"],
+        keywords: &[
+            "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "define", "endef",
+            "export",
+        ],
         types: &[],
         consts: &[],
         flags: DOLLAR | KEY_COLON,
@@ -284,8 +462,8 @@ pub static LANGS: &[Lang] = &[
         nested: false,
         strings: &[sd("'", "'", false, false)],
         keywords: &[
-            "set", "map", "nmap", "imap", "vmap", "noremap", "nnoremap", "inoremap", "vnoremap", "syntax",
-            "source", "unmap",
+            "set", "map", "nmap", "imap", "vmap", "noremap", "nnoremap", "inoremap", "vnoremap",
+            "syntax", "source", "unmap",
         ],
         types: &[],
         consts: &[],
@@ -311,11 +489,16 @@ pub fn by_name(name: &str) -> Option<&'static Lang> {
 pub fn detect(path: &Path, first_line: &str) -> Option<&'static Lang> {
     let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if let Some(l) = LANGS.iter().find(|l| l.files.contains(&file) || (!ext.is_empty() && l.exts.contains(&ext))) {
+    if let Some(l) = LANGS
+        .iter()
+        .find(|l| l.files.contains(&file) || (!ext.is_empty() && l.exts.contains(&ext)))
+    {
         return Some(l);
     }
     let shebang = first_line.strip_prefix("#!")?;
-    let prog = shebang.split(['/', ' ']).rfind(|s| !s.is_empty() && !s.starts_with('-'))?;
+    let prog = shebang
+        .split(['/', ' '])
+        .rfind(|s| !s.is_empty() && !s.starts_with('-'))?;
     match prog {
         p if p.starts_with("python") => by_name("python"),
         "sh" | "bash" | "zsh" | "dash" | "ksh" => by_name("sh"),
@@ -342,7 +525,11 @@ fn markdown(line: &str, state: State, out: &mut Option<&mut Vec<Hl>>) -> State {
     let t = line.trim_start();
     if t.starts_with("```") {
         paint(out, 0, n, Hl::Special);
-        return if state == State::Normal { State::Str(0) } else { State::Normal };
+        return if state == State::Normal {
+            State::Str(0)
+        } else {
+            State::Normal
+        };
     }
     if state != State::Normal {
         paint(out, 0, n, Hl::Str);
@@ -375,7 +562,12 @@ fn markdown(line: &str, state: State, out: &mut Option<&mut Vec<Hl>>) -> State {
 
 /// Lexes one line. When `out` is given it receives one class per byte.
 /// Returns the state at the start of the next line.
-pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut Vec<Hl>>) -> State {
+pub fn highlight(
+    lang: &Lang,
+    line: &str,
+    mut state: State,
+    mut out: Option<&mut Vec<Hl>>,
+) -> State {
     let b = line.as_bytes();
     let n = b.len();
     if let Some(o) = out.as_mut() {
@@ -390,7 +582,9 @@ pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut
     'outer: loop {
         match state {
             State::Comment(depth) => {
-                let Some((open, close)) = lang.block else { return State::Normal };
+                let Some((open, close)) = lang.block else {
+                    return State::Normal;
+                };
                 let start = i;
                 let mut d = depth;
                 loop {
@@ -415,12 +609,18 @@ pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut
                 state = State::Normal;
             }
             State::Str(idx) => {
-                let Some(def) = lang.strings.get(idx as usize) else { return State::Normal };
+                let Some(def) = lang.strings.get(idx as usize) else {
+                    return State::Normal;
+                };
                 let start = i;
                 loop {
                     if i >= n {
                         paint(out, start, n, Hl::Str);
-                        return if def.multiline { State::Str(idx) } else { State::Normal };
+                        return if def.multiline {
+                            State::Str(idx)
+                        } else {
+                            State::Normal
+                        };
                     }
                     if def.escape && b[i] == b'\\' {
                         i += 2;
@@ -479,9 +679,16 @@ pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut
                 if lang.flags & RUST != 0 && c == b'\'' {
                     let rest = &line[i + 1..];
                     let end = if rest.starts_with('\\') {
-                        rest.char_indices().skip(1).take(10).find(|&(_, ch)| ch == '\'').map(|(j, _)| j)
+                        rest.char_indices()
+                            .skip(1)
+                            .take(10)
+                            .find(|&(_, ch)| ch == '\'')
+                            .map(|(j, _)| j)
                     } else {
-                        rest.chars().next().map(char::len_utf8).filter(|&l| rest[l..].starts_with('\''))
+                        rest.chars()
+                            .next()
+                            .map(char::len_utf8)
+                            .filter(|&l| rest[l..].starts_with('\''))
                     };
                     if let Some(j) = end {
                         paint(out, i, i + j + 2, Hl::Str);
@@ -505,7 +712,9 @@ pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut
                         }
                         j = (j + 1).min(n);
                     } else {
-                        while j < n && (ident_byte(b[j]) || (j == i + 1 && b"@*#?$!<^".contains(&b[j]))) {
+                        while j < n
+                            && (ident_byte(b[j]) || (j == i + 1 && b"@*#?$!<^".contains(&b[j])))
+                        {
                             j += 1;
                         }
                     }
@@ -540,11 +749,16 @@ pub fn highlight(lang: &Lang, line: &str, mut state: State, mut out: Option<&mut
                         Hl::Type
                     } else if lang.consts.contains(&word) {
                         Hl::Const
-                    } else if lang.flags & KEY_COLON != 0 && b.get(j) == Some(&b':') && line[..i].trim().is_empty() {
+                    } else if (lang.flags & KEY_COLON != 0
+                        && b.get(j) == Some(&b':')
+                        && line[..i].trim().is_empty())
+                        || (lang.flags & KEY_EQ != 0 && after == Some(b'='))
+                    {
                         Hl::Type
-                    } else if lang.flags & KEY_EQ != 0 && after == Some(b'=') {
-                        Hl::Type
-                    } else if lang.flags & RUST != 0 && b.get(j) == Some(&b'!') && b.get(j + 1) != Some(&b'=') {
+                    } else if lang.flags & RUST != 0
+                        && b.get(j) == Some(&b'!')
+                        && b.get(j + 1) != Some(&b'=')
+                    {
                         Hl::PreProc
                     } else if lang.flags & FUNCS != 0 && b.get(j) == Some(&b'(') {
                         Hl::Func
@@ -615,17 +829,34 @@ mod tests {
 
     #[test]
     fn detection() {
-        assert_eq!(detect(Path::new("a/b.rs"), "").map(|l| l.name), Some("rust"));
-        assert_eq!(detect(Path::new("Makefile"), "").map(|l| l.name), Some("make"));
-        assert_eq!(detect(Path::new("run"), "#!/usr/bin/env python3").map(|l| l.name), Some("python"));
-        assert_eq!(detect(Path::new("run"), "#!/bin/sh -e").map(|l| l.name), Some("sh"));
+        assert_eq!(
+            detect(Path::new("a/b.rs"), "").map(|l| l.name),
+            Some("rust")
+        );
+        assert_eq!(
+            detect(Path::new("Makefile"), "").map(|l| l.name),
+            Some("make")
+        );
+        assert_eq!(
+            detect(Path::new("run"), "#!/usr/bin/env python3").map(|l| l.name),
+            Some("python")
+        );
+        assert_eq!(
+            detect(Path::new("run"), "#!/bin/sh -e").map(|l| l.name),
+            Some("sh")
+        );
         assert!(detect(Path::new("notes.txt"), "hello").is_none());
     }
 
     #[test]
     fn non_ascii_is_safe() {
         for l in LANGS {
-            highlight(l, "é'ü\"日本 $ñ # ünï 'a", State::Normal, Some(&mut Vec::new()));
+            highlight(
+                l,
+                "é'ü\"日本 $ñ # ünï 'a",
+                State::Normal,
+                Some(&mut Vec::new()),
+            );
             highlight(l, "é*/ü\"\"\"", State::Comment(1), Some(&mut Vec::new()));
             highlight(l, "\\", State::Str(0), Some(&mut Vec::new()));
         }

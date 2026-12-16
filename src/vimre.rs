@@ -172,7 +172,9 @@ pub fn to_rust(pat: &str) -> Result<(String, Option<bool>), String> {
                 't' => out.push_str(r"\t"),
                 'r' => out.push_str(r"\r"),
                 'e' => out.push_str(r"\x1b"),
-                '1'..='9' => return Err("E65: Back references are not supported in patterns".into()),
+                '1'..='9' => {
+                    return Err("E65: Back references are not supported in patterns".into());
+                }
                 'z' => return Err("E68: \\zs and \\ze are not supported".into()),
                 '@' => return Err("E59: Lookaround is not supported".into()),
                 '%' => {
@@ -264,7 +266,10 @@ pub fn translate(pat: &str, ignorecase: bool, smartcase: bool) -> Result<Regex, 
         .build()
         .map_err(|e| {
             let msg = e.to_string();
-            format!("E383: Invalid search pattern: {}", msg.lines().last().unwrap_or("").trim())
+            format!(
+                "E383: Invalid search pattern: {}",
+                msg.lines().last().unwrap_or("").trim()
+            )
         })
 }
 
@@ -347,7 +352,10 @@ mod tests {
     use super::*;
 
     fn m(pat: &str, text: &str) -> Option<String> {
-        translate(pat, false, false).unwrap().find(text).map(|m| m.as_str().to_string())
+        translate(pat, false, false)
+            .unwrap()
+            .find(text)
+            .map(|m| m.as_str().to_string())
     }
 
     #[test]
@@ -386,7 +394,11 @@ mod tests {
         let re = translate(r"\(\w\+\) \(\w\+\)", false, false).unwrap();
         let caps = re.captures("hello world").unwrap();
         let mut out = String::new();
-        expand(&parse_replacement(r"\2 \u\1 [&] \U\1\E!\n\&"), &caps, &mut out);
+        expand(
+            &parse_replacement(r"\2 \u\1 [&] \U\1\E!\n\&"),
+            &caps,
+            &mut out,
+        );
         assert_eq!(out, "world Hello [hello world] HELLO!\n&");
     }
 }

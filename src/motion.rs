@@ -72,7 +72,9 @@ impl Buffer {
 
     /// `e` / `E`
     pub fn word_end(&self, start: Pos, big: bool) -> Pos {
-        let Some(mut p) = self.fwd(start) else { return start };
+        let Some(mut p) = self.fwd(start) else {
+            return start;
+        };
         while cls(self.ch(p), big) == 0 {
             match self.fwd(p) {
                 Some(n) => p = n,
@@ -91,7 +93,9 @@ impl Buffer {
 
     /// `b` / `B`
     pub fn word_back(&self, start: Pos, big: bool) -> Pos {
-        let Some(mut p) = self.back(start) else { return start };
+        let Some(mut p) = self.back(start) else {
+            return start;
+        };
         while cls(self.ch(p), big) == 0 {
             if self.lines[p.line].is_empty() {
                 return p;
@@ -145,7 +149,11 @@ impl Buffer {
         while l < n && !self.lines[l].is_empty() {
             l += 1;
         }
-        if l >= n { Pos::new(n - 1, self.len(n - 1)) } else { Pos::new(l, 0) }
+        if l >= n {
+            Pos::new(n - 1, self.len(n - 1))
+        } else {
+            Pos::new(l, 0)
+        }
     }
 
     /// `{`
@@ -185,7 +193,10 @@ impl Buffer {
     pub fn match_pair(&self, p: Pos) -> Option<Pos> {
         const PAIRS: &str = "()[]{}";
         let line = &self.lines[p.line];
-        let (off, c) = line.get(p.col..)?.char_indices().find(|(_, c)| PAIRS.contains(*c))?;
+        let (off, c) = line
+            .get(p.col..)?
+            .char_indices()
+            .find(|(_, c)| PAIRS.contains(*c))?;
         let start = Pos::new(p.line, p.col + off);
         let idx = PAIRS.find(c)?;
         let other = PAIRS.as_bytes()[idx ^ 1] as char;
@@ -194,7 +205,15 @@ impl Buffer {
 
     /// `f` `F` `t` `T`: column of the `n`th `c` on the line. `repeat` is
     /// set for `;` and `,`, where `t`/`T` must skip an adjacent match.
-    pub fn find_char(&self, p: Pos, c: char, fwd: bool, till: bool, n: usize, repeat: bool) -> Option<usize> {
+    pub fn find_char(
+        &self,
+        p: Pos,
+        c: char,
+        fwd: bool,
+        till: bool,
+        n: usize,
+        repeat: bool,
+    ) -> Option<usize> {
         let line = &self.lines[p.line];
         let hits: Vec<usize> = if fwd {
             line.char_indices()
@@ -232,7 +251,9 @@ impl Buffer {
                 s = i;
             }
         }
-        let e = line[s..].find(|c| !is_word(c)).map_or(line.len(), |i| s + i);
+        let e = line[s..]
+            .find(|c| !is_word(c))
+            .map_or(line.len(), |i| s + i);
         Some((s, &line[s..e]))
     }
 
@@ -323,15 +344,28 @@ impl Buffer {
     }
 
     /// `i(` `a{` etc. The bool is true when the inner part is whole lines.
-    pub fn obj_pair(&self, p: Pos, open: char, close: char, around: bool) -> Option<(Pos, Pos, bool)> {
+    pub fn obj_pair(
+        &self,
+        p: Pos,
+        open: char,
+        close: char,
+        around: bool,
+    ) -> Option<(Pos, Pos, bool)> {
         let here = self.char_at(p);
-        let s = if here == Some(open) { p } else { self.find_match(p, close, open, false)? };
+        let s = if here == Some(open) {
+            p
+        } else {
+            self.find_match(p, close, open, false)?
+        };
         let e = self.find_match(s, open, close, true)?;
         if around {
             return Some((s, Pos::new(e.line, e.col + close.len_utf8()), false));
         }
         let is = Pos::new(s.line, s.col + open.len_utf8());
-        if s.line < e.line && is.col >= self.len(s.line) && self.lines[e.line][..e.col].trim().is_empty() {
+        if s.line < e.line
+            && is.col >= self.len(s.line)
+            && self.lines[e.line][..e.col].trim().is_empty()
+        {
             if e.line - s.line < 2 {
                 return Some((is, is, false));
             }
@@ -422,9 +456,18 @@ mod tests {
         assert_eq!(b.find_char(p(0, 0), 'b', true, true, 1, false), Some(4));
         assert_eq!(b.find_char(p(0, 9), 'a', false, true, 1, false), Some(4));
         assert_eq!(b.find_char(p(0, 0), 'z', true, false, 1, false), None);
-        assert_eq!(b.obj_pair(p(1, 5), '{', '}', false), Some((p(1, 0), p(1, 0), true)));
-        assert_eq!(b.obj_pair(p(0, 10), '(', ')', false), Some((p(0, 5), p(0, 15), false)));
-        assert_eq!(b.obj_pair(p(0, 10), '[', ']', true), Some((p(0, 8), p(0, 15), false)));
+        assert_eq!(
+            b.obj_pair(p(1, 5), '{', '}', false),
+            Some((p(1, 0), p(1, 0), true))
+        );
+        assert_eq!(
+            b.obj_pair(p(0, 10), '(', ')', false),
+            Some((p(0, 5), p(0, 15), false))
+        );
+        assert_eq!(
+            b.obj_pair(p(0, 10), '[', ']', true),
+            Some((p(0, 8), p(0, 15), false))
+        );
     }
 
     #[test]
