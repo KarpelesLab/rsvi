@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use unicode_width::UnicodeWidthChar;
 
 /// A position in a buffer. `col` is a byte offset into the line, always on
 /// a character boundary.
@@ -61,7 +60,7 @@ pub fn char_width(c: char, vcol: usize, ts: usize) -> usize {
     } else if (c as u32) < 0x20 || c == '\x7f' {
         2
     } else {
-        UnicodeWidthChar::width(c).unwrap_or(1)
+        crate::term::char_cells(c)
     }
 }
 

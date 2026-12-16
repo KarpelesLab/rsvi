@@ -13,8 +13,9 @@ Requires Rust 1.95 or later. Runs on Linux and macOS.
 
 The terminal layer (raw mode, input decoding, rendering) is written from
 scratch on top of [oscall](https://github.com/KarpelesLab/oscall); there is
-no curses or terminal library underneath. The only other dependencies are
-`regex` and `unicode-width`.
+no curses or terminal library underneath. Character widths come from
+[intl](https://github.com/KarpelesLab/intlrs). The only other dependency is
+`regex`.
 
 ## Usage
 

@@ -5,6 +5,7 @@
 //! explicitly switched off in case a previous program left it enabled.
 
 use crate::key::Key;
+use intl::unicode::{GeneralCategory as Gc, east_asian_width, general_category};
 use oscall::event::{self, Interest};
 use oscall::io::unix::termios::{self, Termios};
 use oscall::process::unix::signals;
@@ -16,7 +17,6 @@ use std::io::Write as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
-use unicode_width::UnicodeWidthChar;
 
 pub const BOLD: u8 = 1;
 pub const UNDERLINE: u8 = 2;
@@ -144,8 +144,25 @@ pub struct Term {
     shape: Option<CursorShape>,
 }
 
+/// Number of screen cells `c` takes: 0 for combining marks and invisible
+/// format characters, 2 for East Asian wide characters, else 1.
 pub fn char_cells(c: char) -> usize {
-    UnicodeWidthChar::width(c).unwrap_or(1)
+    if c.is_ascii() {
+        return 1;
+    }
+    match general_category(c) {
+        Gc::NonspacingMark | Gc::EnclosingMark => 0,
+        // Format characters are invisible, except the Arabic and Syriac
+        // number and verse signs, which draw a glyph.
+        Gc::Format => match c as u32 {
+            0x600..=0x605 | 0x6DD | 0x70F | 0x890 | 0x891 | 0x8E2 | 0x110BD | 0x110CD => 1,
+            _ => 0,
+        },
+        // Hangul medial vowels and final consonants join the leading one.
+        _ if matches!(c as u32, 0x1160..=0x11FF | 0xD7B0..=0xD7FF) => 0,
+        _ if east_asian_width(c).is_wide() => 2,
+        _ => 1,
+    }
 }
 
 impl Term {

@@ -966,3 +966,27 @@ fn wide_and_odd_text() {
     e.render();
     assert_eq!(e.term.row_text(0).trim_end(), "日本語>-x$");
 }
+
+#[test]
+fn cell_widths() {
+    use crate::term::char_cells;
+    for (c, w) in [
+        ('a', 1),
+        ('é', 1),
+        ('\u{301}', 0),  // combining acute
+        ('\u{20dd}', 0), // enclosing circle
+        ('\u{200d}', 0), // zero width joiner
+        ('\u{fe0f}', 0), // variation selector
+        ('\u{1161}', 0), // Hangul medial vowel
+        ('\u{600}', 1),  // Arabic number sign
+        ('日', 2),
+        ('한', 2),
+        ('Ａ', 2),
+        ('😀', 2),
+        ('ｱ', 1),       // halfwidth katakana
+        ('¡', 1),       // ambiguous width
+        ('\u{93e}', 1), // spacing mark
+    ] {
+        assert_eq!(char_cells(c), w, "U+{:04X}", c as u32);
+    }
+}
