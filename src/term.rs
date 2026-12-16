@@ -1,0 +1,590 @@
+//! Terminal layer: raw mode, input decoding and a cell-diffing renderer.
+//!
+//! Everything here is built on `oscall` (termios, poll, signals) plus plain
+//! escape sequences. Mouse reporting is never requested; on entry it is
+//! explicitly switched off in case a previous program left it enabled.
+
+use crate::key::Key;
+use oscall::event::{self, Interest};
+use oscall::io::unix::termios::{self, Termios};
+use oscall::process::unix::signals;
+use oscall::{BorrowedHandle, ErrorKind, OwnedHandle};
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Duration;
+use unicode_width::UnicodeWidthChar;
+
+pub const BOLD: u8 = 1;
+pub const UNDERLINE: u8 = 2;
+pub const REVERSE: u8 = 4;
+pub const DIM: u8 = 8;
+pub const ITALIC: u8 = 16;
+
+/// Colours are indices into the terminal's palette (0-15 are the ANSI
+/// colours, so the user's terminal theme applies).
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Style {
+    pub fg: Option<u8>,
+    pub bg: Option<u8>,
+    pub attr: u8,
+}
+
+impl Style {
+    pub const NONE: Style = Style { fg: None, bg: None, attr: 0 };
+    pub const fn fg(c: u8) -> Style {
+        Style { fg: Some(c), bg: None, attr: 0 }
+    }
+    pub const fn attr(a: u8) -> Style {
+        Style { fg: None, bg: None, attr: a }
+    }
+    pub const fn with(mut self, a: u8) -> Style {
+        self.attr |= a;
+        self
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cell {
+    /// `'\0'` marks the right half of a wide character.
+    ch: char,
+    comb: char,
+    style: Style,
+}
+
+const BLANK: Cell = Cell { ch: ' ', comb: '\0', style: Style::NONE };
+
+pub enum Input {
+    Key(Key),
+    Paste(String),
+    Resize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    Bar,
+    Underline,
+}
+
+#[derive(PartialEq)]
+enum Fill {
+    Data,
+    Timeout,
+    Resize,
+}
+
+/// Alternate screen, mouse reporting off, bracketed paste on, autowrap off.
+const ENTER: &str =
+    "\x1b[?1049h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004h\x1b[?7l\x1b[2J";
+const LEAVE: &str = "\x1b[0m\x1b[?7h\x1b[?2004l\x1b[0 q\x1b[?25h\x1b[?1049l";
+
+/// How long to wait for the rest of an escape sequence before deciding a
+/// lone ESC byte was the Escape key.
+const ESC_WAIT: Duration = Duration::from_millis(30);
+
+static WINCH_FD: AtomicI32 = AtomicI32::new(-1);
+static RESTORE: Mutex<Option<(i32, Termios)>> = Mutex::new(None);
+
+extern "C" fn on_winch(_: i32) {
+    let fd = WINCH_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        // SAFETY: the pipe lives as long as the process; write is a plain
+        // system call.
+        let h = unsafe { BorrowedHandle::borrow_raw(fd) };
+        let _ = oscall::io::write(h, &[1]);
+    }
+}
+
+/// Puts the terminal back in its original state. Safe to call at any time,
+/// including from a panic hook.
+pub fn emergency_restore() {
+    if let Ok(mut g) = RESTORE.lock()
+        && let Some((fd, saved)) = g.take()
+    {
+        // SAFETY: the tty stays open for the life of the process.
+        let h = unsafe { BorrowedHandle::borrow_raw(fd) };
+        let _ = oscall::io::write(h, LEAVE.as_bytes());
+        let _ = termios::tcsetattr(h, termios::TCSANOW, &saved);
+    }
+}
+
+pub struct Term {
+    tty: File,
+    saved: Option<Termios>,
+    pipe_r: OwnedHandle,
+    _pipe_w: OwnedHandle,
+    inbuf: VecDeque<u8>,
+    pending: VecDeque<Input>,
+    pub w: usize,
+    pub h: usize,
+    cells: Vec<Cell>,
+    prev: Vec<Cell>,
+    force: bool,
+    shape: Option<CursorShape>,
+}
+
+pub fn char_cells(c: char) -> usize {
+    UnicodeWidthChar::width(c).unwrap_or(1)
+}
+
+impl Term {
+    pub fn new() -> std::io::Result<Term> {
+        let tty = File::options().read(true).write(true).open("/dev/tty")?;
+        let (pipe_r, pipe_w) = oscall::io::pipe()?;
+        oscall::io::set_nonblocking(&pipe_r, true)?;
+        oscall::io::set_nonblocking(&pipe_w, true)?;
+        WINCH_FD.store(pipe_w.as_raw(), Ordering::Relaxed);
+        // SAFETY: the handler only performs a write system call.
+        unsafe {
+            signals::set_signal_handler(signals::SIGWINCH, on_winch, signals::HandlerFlags::RESTART)?;
+        }
+        let mut t = Term {
+            tty,
+            saved: None,
+            pipe_r,
+            _pipe_w: pipe_w,
+            inbuf: VecDeque::new(),
+            pending: VecDeque::new(),
+            w: 80,
+            h: 24,
+            cells: Vec::new(),
+            prev: Vec::new(),
+            force: true,
+            shape: None,
+        };
+        t.update_size();
+        Ok(t)
+    }
+
+    fn update_size(&mut self) {
+        if let Ok(sz) = oscall::io::terminal_size(&self.tty)
+            && sz.columns() > 0
+            && sz.rows() > 0
+        {
+            self.w = sz.columns() as usize;
+            self.h = sz.rows() as usize;
+        }
+        self.cells = vec![BLANK; self.w * self.h];
+        self.prev = vec![BLANK; self.w * self.h];
+        self.force = true;
+    }
+
+    /// Switches to raw mode and the alternate screen.
+    pub fn enter(&mut self) {
+        if self.saved.is_none()
+            && let Ok(saved) = termios::tcgetattr(&self.tty)
+        {
+            let mut raw = saved;
+            termios::cfmakeraw(&mut raw);
+            raw.c_cc[termios::VMIN] = 1;
+            raw.c_cc[termios::VTIME] = 0;
+            let _ = termios::tcsetattr(&self.tty, termios::TCSADRAIN, &raw);
+            self.saved = Some(saved);
+            if let Ok(mut g) = RESTORE.lock() {
+                *g = Some((oscall::AsHandle::as_handle(&self.tty).as_raw(), saved));
+            }
+        }
+        let _ = self.tty.write_all(ENTER.as_bytes());
+        self.shape = None;
+        self.update_size();
+    }
+
+    /// Restores the terminal (used on exit, suspend and for `:!`).
+    pub fn leave(&mut self) {
+        let _ = self.tty.write_all(LEAVE.as_bytes());
+        let _ = self.tty.flush();
+        if let Some(saved) = self.saved.take() {
+            let _ = termios::tcsetattr(&self.tty, termios::TCSADRAIN, &saved);
+        }
+        if let Ok(mut g) = RESTORE.lock() {
+            *g = None;
+        }
+    }
+
+    /// In cooked mode: waits for the user to press Enter.
+    pub fn wait_enter(&mut self, prompt: &str) {
+        let _ = self.tty.write_all(prompt.as_bytes());
+        let mut b = [0u8; 64];
+        loop {
+            match oscall::io::read(&self.tty, &mut b) {
+                Ok(0) => break,
+                Ok(n) if b[..n].contains(&b'\n') || b[..n].contains(&b'\r') => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        self.inbuf.clear();
+    }
+
+    pub fn force_redraw(&mut self) {
+        self.force = true;
+    }
+
+    fn fatal(&mut self) -> ! {
+        self.leave();
+        eprintln!("rsvi: lost the terminal");
+        std::process::exit(1)
+    }
+
+    fn fill(&mut self, timeout: Option<Duration>) -> Fill {
+        loop {
+            let (tr, pr) = {
+                let mut entries = [
+                    event::unix::poll_entry(&self.tty, Interest::READABLE),
+                    event::unix::poll_entry(&self.pipe_r, Interest::READABLE),
+                ];
+                match event::poll(&mut entries, timeout) {
+                    Ok(0) => return Fill::Timeout,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(_) => self.fatal(),
+                }
+                (entries[0].readiness(), entries[1].readiness())
+            };
+            if pr.is_readable() {
+                let mut b = [0u8; 64];
+                while matches!(oscall::io::read(&self.pipe_r, &mut b), Ok(n) if n > 0) {}
+                self.update_size();
+                self.pending.push_back(Input::Resize);
+                return Fill::Resize;
+            }
+            if tr.is_readable() {
+                let mut b = [0u8; 4096];
+                match oscall::io::read(&self.tty, &mut b) {
+                    Ok(0) => self.fatal(),
+                    Ok(n) => {
+                        self.inbuf.extend(&b[..n]);
+                        return Fill::Data;
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => self.fatal(),
+                }
+            }
+        }
+    }
+
+    /// Makes sure `n` bytes are buffered, waiting briefly for a sequence in
+    /// flight.
+    fn need(&mut self, n: usize, wait: Duration) -> bool {
+        while self.inbuf.len() < n {
+            if self.fill(Some(wait)) == Fill::Timeout {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// True when input is already waiting (no blocking).
+    pub fn has_input(&mut self) -> bool {
+        if !self.pending.is_empty() || !self.inbuf.is_empty() {
+            return true;
+        }
+        self.fill(Some(Duration::ZERO)) != Fill::Timeout
+    }
+
+    /// Checks, without blocking, whether the user typed Ctrl-C. Used to
+    /// break out of long-running macros.
+    pub fn interrupted(&mut self) -> bool {
+        self.fill(Some(Duration::ZERO));
+        if let Some(i) = self.inbuf.iter().position(|&b| b == 3) {
+            self.inbuf.drain(..=i);
+            return true;
+        }
+        false
+    }
+
+    /// Next input event; `None` when `timeout` expires first.
+    pub fn read(&mut self, timeout: Option<Duration>) -> Option<Input> {
+        loop {
+            if let Some(i) = self.pending.pop_front() {
+                return Some(i);
+            }
+            if self.inbuf.is_empty() {
+                match self.fill(timeout) {
+                    Fill::Timeout => return None,
+                    Fill::Resize => continue,
+                    Fill::Data => {}
+                }
+            }
+            self.parse();
+        }
+    }
+
+    fn key(&mut self, k: Key) {
+        self.pending.push_back(Input::Key(k));
+    }
+
+    fn parse(&mut self) {
+        let Some(b) = self.inbuf.pop_front() else { return };
+        match b {
+            0x1b => self.parse_esc(),
+            0x00 => self.key(Key::Ctrl('@')),
+            0x09 => self.key(Key::Tab),
+            0x0d => self.key(Key::Enter),
+            0x7f => self.key(Key::Backspace),
+            0x01..=0x1a => self.key(Key::Ctrl((b + 0x60) as char)),
+            0x1c..=0x1f => self.key(Key::Ctrl((b + 0x40) as char)),
+            0x20..=0x7e => self.key(Key::Char(b as char)),
+            _ => {
+                let len = match b {
+                    0xc2..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf4 => 4,
+                    _ => 1,
+                };
+                let mut bytes = vec![b];
+                if len > 1 && self.need(len - 1, ESC_WAIT) {
+                    for i in 0..len - 1 {
+                        bytes.push(self.inbuf[i]);
+                    }
+                }
+                match std::str::from_utf8(&bytes).ok().and_then(|s| s.chars().next()) {
+                    Some(c) => {
+                        self.inbuf.drain(..len - 1);
+                        self.key(Key::Char(c));
+                    }
+                    // Not UTF-8: take the byte as Latin-1.
+                    None => self.key(Key::Char(b as char)),
+                }
+            }
+        }
+    }
+
+    fn parse_esc(&mut self) {
+        if !self.need(1, ESC_WAIT) {
+            return self.key(Key::Esc);
+        }
+        match self.inbuf[0] {
+            b'[' => {
+                self.inbuf.pop_front();
+                self.parse_csi();
+            }
+            b'O' => {
+                self.inbuf.pop_front();
+                if !self.need(1, ESC_WAIT) {
+                    self.key(Key::Esc);
+                    return self.key(Key::Char('O'));
+                }
+                let c = self.inbuf.pop_front().unwrap_or(0);
+                if let Some(k) = final_key(c) {
+                    self.key(k);
+                }
+            }
+            // Alt-x arrives as ESC x: treat it as Escape followed by x.
+            _ => self.key(Key::Esc),
+        }
+    }
+
+    fn parse_csi(&mut self) {
+        let mut params = String::new();
+        let fin = loop {
+            if !self.need(1, ESC_WAIT) {
+                return;
+            }
+            let c = self.inbuf.pop_front().unwrap_or(b'~');
+            if (0x40..=0x7e).contains(&c) {
+                break c;
+            }
+            params.push(c as char);
+        };
+        let first: u32 = params.split(';').next().and_then(|p| p.parse().ok()).unwrap_or(0);
+        if fin == b'M' && params.is_empty() {
+            // Legacy mouse report from a terminal we never asked: drop it.
+            if self.need(3, ESC_WAIT) {
+                self.inbuf.drain(..3);
+            }
+            return;
+        }
+        if fin != b'~' {
+            if !params.starts_with('<')
+                && let Some(k) = final_key(fin)
+            {
+                self.key(k);
+            }
+            return;
+        }
+        let k = match first {
+            1 | 7 => Key::Home,
+            2 => Key::Insert,
+            3 => Key::Delete,
+            4 | 8 => Key::End,
+            5 => Key::PageUp,
+            6 => Key::PageDown,
+            11..=15 => Key::F((first - 10) as u8),
+            17..=21 => Key::F((first - 11) as u8),
+            23 | 24 => Key::F((first - 12) as u8),
+            200 => return self.parse_paste(),
+            _ => return,
+        };
+        self.key(k);
+    }
+
+    fn parse_paste(&mut self) {
+        const END: &[u8] = b"\x1b[201~";
+        let mut data: Vec<u8> = Vec::new();
+        loop {
+            if self.inbuf.is_empty() && self.fill(Some(Duration::from_secs(2))) == Fill::Timeout {
+                break;
+            }
+            while let Some(b) = self.inbuf.pop_front() {
+                data.push(b);
+                if data.ends_with(END) {
+                    data.truncate(data.len() - END.len());
+                    let text = String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n");
+                    self.pending.push_back(Input::Paste(text));
+                    return;
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n");
+        self.pending.push_back(Input::Paste(text));
+    }
+
+    // ---- drawing -------------------------------------------------------
+
+    /// Starts a new frame with every cell blank.
+    pub fn begin(&mut self) {
+        self.cells.fill(BLANK);
+    }
+
+    /// Draws one character; returns the number of columns it took.
+    pub fn put(&mut self, x: usize, y: usize, ch: char, style: Style) -> usize {
+        if y >= self.h || x >= self.w {
+            return 0;
+        }
+        let ch = if (ch as u32) < 0x20 || ch == '\x7f' { '?' } else { ch };
+        let w = char_cells(ch);
+        let i = y * self.w + x;
+        if w == 0 {
+            if x > 0 {
+                self.cells[i - 1].comb = ch;
+            }
+            return 0;
+        }
+        if w == 2 {
+            if x + 1 >= self.w {
+                self.cells[i] = Cell { ch: ' ', comb: '\0', style };
+                return 1;
+            }
+            self.cells[i + 1] = Cell { ch: '\0', comb: '\0', style };
+        }
+        self.cells[i] = Cell { ch, comb: '\0', style };
+        w
+    }
+
+    /// Attaches a combining character to the cell at `x`.
+    pub fn put_comb(&mut self, x: usize, y: usize, ch: char) {
+        if y < self.h && x < self.w {
+            self.cells[y * self.w + x].comb = ch;
+        }
+    }
+
+    /// Draws a string clipped at `max_x`; returns the column after it.
+    pub fn put_str(&mut self, mut x: usize, y: usize, s: &str, style: Style, max_x: usize) -> usize {
+        for c in s.chars() {
+            let c = if c == '\t' { ' ' } else { c };
+            if x + char_cells(c).max(1) > max_x.min(self.w) {
+                break;
+            }
+            x += self.put(x, y, c, style);
+        }
+        x
+    }
+
+    pub fn fill_row(&mut self, x0: usize, x1: usize, y: usize, ch: char, style: Style) {
+        for x in x0..x1.min(self.w) {
+            self.put(x, y, ch, style);
+        }
+    }
+
+    /// Sends the rows that changed since the last frame.
+    pub fn flush(&mut self, cursor: Option<(usize, usize)>, shape: CursorShape) {
+        let mut out = String::with_capacity(4096);
+        out.push_str("\x1b[?2026h\x1b[?25l");
+        let mut cur = Style::NONE;
+        out.push_str("\x1b[0m");
+        for y in 0..self.h {
+            let row = y * self.w..(y + 1) * self.w;
+            if !self.force && self.cells[row.clone()] == self.prev[row.clone()] {
+                continue;
+            }
+            let _ = write!(out, "\x1b[{};1H", y + 1);
+            for c in &self.cells[row] {
+                if c.ch == '\0' {
+                    continue;
+                }
+                if c.style != cur {
+                    sgr(&mut out, c.style);
+                    cur = c.style;
+                }
+                out.push(c.ch);
+                if c.comb != '\0' {
+                    out.push(c.comb);
+                }
+            }
+        }
+        out.push_str("\x1b[0m");
+        if self.shape != Some(shape) {
+            out.push_str(match shape {
+                CursorShape::Block => "\x1b[2 q",
+                CursorShape::Bar => "\x1b[6 q",
+                CursorShape::Underline => "\x1b[4 q",
+            });
+            self.shape = Some(shape);
+        }
+        if let Some((x, y)) = cursor {
+            let _ = write!(out, "\x1b[{};{}H\x1b[?25h", y + 1, x + 1);
+        }
+        out.push_str("\x1b[?2026l");
+        let _ = self.tty.write_all(out.as_bytes());
+        let _ = self.tty.flush();
+        self.prev.copy_from_slice(&self.cells);
+        self.force = false;
+    }
+}
+
+fn final_key(c: u8) -> Option<Key> {
+    Some(match c {
+        b'A' => Key::Up,
+        b'B' => Key::Down,
+        b'C' => Key::Right,
+        b'D' => Key::Left,
+        b'H' => Key::Home,
+        b'F' => Key::End,
+        b'Z' => Key::BackTab,
+        b'P' => Key::F(1),
+        b'Q' => Key::F(2),
+        b'R' => Key::F(3),
+        b'S' => Key::F(4),
+        _ => return None,
+    })
+}
+
+fn sgr(out: &mut String, s: Style) {
+    out.push_str("\x1b[0");
+    for (bit, code) in [(BOLD, 1), (DIM, 2), (ITALIC, 3), (UNDERLINE, 4), (REVERSE, 7)] {
+        if s.attr & bit != 0 {
+            let _ = write!(out, ";{code}");
+        }
+    }
+    for (color, base) in [(s.fg, 30u32), (s.bg, 40u32)] {
+        match color {
+            Some(c @ 0..=7) => {
+                let _ = write!(out, ";{}", base + c as u32);
+            }
+            Some(c @ 8..=15) => {
+                let _ = write!(out, ";{}", base + 60 + (c as u32 - 8));
+            }
+            Some(c) => {
+                let _ = write!(out, ";{};5;{}", base + 8, c);
+            }
+            None => {}
+        }
+    }
+    out.push('m');
+}

@@ -1,0 +1,18 @@
+[package]
+name = "rsvi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A vim-style modal text editor for the terminal. No mouse."
+license = "MIT"
+repository = "https://github.com/KarpelesLab/rsvi"
+
+[dependencies]
+oscall = "0.1.10"
+regex = "1.13.2"
+unicode-width = "0.2.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
