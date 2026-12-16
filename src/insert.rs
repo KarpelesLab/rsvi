@@ -39,16 +39,18 @@ impl Editor {
         self.win_mut().cursor = end;
     }
 
-    fn ins_char(&mut self, c: char, replace: bool, replaced: &mut Vec<Option<char>>) {
+    fn ins_char(&mut self, c: char, replace: bool, replaced: &mut Vec<Option<String>>) {
         let cur = self.cursor();
-        if replace {
+        // A combining mark joins the character just typed and replaces
+        // nothing.
+        if replace && (crate::term::char_cells(c) > 0 || cur.col == 0) {
             let b = self.buf_mut();
-            match b.char_at(cur) {
-                Some(old) => {
-                    b.delete(cur, Pos::new(cur.line, cur.col + old.len_utf8()));
+            match b.cluster_at(cur).to_string() {
+                old if old.is_empty() => replaced.push(None),
+                old => {
+                    b.delete(cur, Pos::new(cur.line, cur.col + old.len()));
                     replaced.push(Some(old));
                 }
-                None => replaced.push(None),
             }
         }
         let mut tmp = [0u8; 4];
@@ -149,7 +151,7 @@ impl Editor {
         let start = self.cursor();
         let ts = self.opts.tabstop;
         let mut typed = String::new();
-        let mut replaced: Vec<Option<char>> = Vec::new();
+        let mut replaced: Vec<Option<String>> = Vec::new();
         let mut ai = ins.ai;
         let mut comp: Option<Comp> = None;
         loop {
@@ -193,11 +195,13 @@ impl Editor {
                         if cur.col > 0 {
                             let p = Pos::new(cur.line, b.prev_col(cur.line, cur.col));
                             if let Some(old) = replaced.pop() {
-                                b.delete(p, cur);
-                                if let Some(ch) = old {
-                                    b.insert(p, &ch.to_string());
+                                let gone = b.delete(p, cur).chars().count();
+                                if let Some(old) = old {
+                                    b.insert(p, &old);
                                 }
-                                typed.pop();
+                                typed.truncate(
+                                    typed.char_indices().nth_back(gone - 1).map_or(0, |x| x.0),
+                                );
                             }
                             self.win_mut().cursor = p;
                         }

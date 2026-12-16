@@ -3,21 +3,10 @@
 //! Each line is treated as its characters followed by a virtual newline at
 //! `col == len`, which lets word motions cross lines uniformly.
 
-use crate::buffer::{Buffer, Pos};
+use crate::buffer::{Buffer, Pos, clusters};
 
-fn cls(c: char, big: bool) -> u8 {
-    if c.is_whitespace() {
-        0
-    } else if big || c.is_alphanumeric() || c == '_' {
-        1
-    } else {
-        2
-    }
-}
-
-pub fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
+pub use crate::uni::is_word;
+use crate::uni::word_class as cls;
 
 impl Buffer {
     fn ch(&self, p: Pos) -> char {
@@ -262,7 +251,10 @@ impl Buffer {
     /// `iw` `aw` `iW` `aW`
     pub fn obj_word(&self, p: Pos, big: bool, around: bool, count: usize) -> (Pos, Pos) {
         let line = &self.lines[p.line];
-        let chars: Vec<(usize, char)> = line.char_indices().collect();
+        // One entry per character as the user sees it, classed by its base.
+        let chars: Vec<(usize, char)> = clusters(line)
+            .map(|(i, g)| (i, g.chars().next().unwrap_or(' ')))
+            .collect();
         if chars.is_empty() {
             return (p, p);
         }
@@ -372,6 +364,95 @@ impl Buffer {
             return Some((Pos::new(s.line + 1, 0), Pos::new(e.line - 1, 0), true));
         }
         Some((is, e, false))
+    }
+
+    /// The paragraph around `line` as one string (line breaks become
+    /// spaces, so offsets map back to positions) and its first line.
+    fn para_text(&self, line: usize) -> (String, usize) {
+        let blank = |l: usize| self.lines[l].trim().is_empty();
+        let (mut s, mut e) = (line, line);
+        while s > 0 && !blank(s - 1) {
+            s -= 1;
+        }
+        while e < self.last() && !blank(e + 1) {
+            e += 1;
+        }
+        (self.lines[s..=e].join(" "), s)
+    }
+
+    fn para_pos(&self, first: usize, mut off: usize) -> Pos {
+        let mut l = first;
+        while off > self.len(l) && l < self.last() {
+            off -= self.len(l) + 1;
+            l += 1;
+        }
+        Pos::new(l, off.min(self.len(l)))
+    }
+
+    fn para_off(&self, first: usize, p: Pos) -> usize {
+        (first..p.line).map(|l| self.len(l) + 1).sum::<usize>() + p.col
+    }
+
+    /// `)`: the start of the next sentence. A blank line ends a sentence
+    /// and is a stop of its own.
+    pub fn sentence_fwd(&self, p: Pos) -> Option<Pos> {
+        let blank = |l: usize| self.lines[l].trim().is_empty();
+        if blank(p.line) {
+            let l = (p.line..=self.last()).find(|&l| !blank(l))?;
+            return Some(Pos::new(l, self.first_nonblank(l)));
+        }
+        let (text, first) = self.para_text(p.line);
+        let at = self.para_off(first, p);
+        if let Some(&(s, _)) = crate::uni::sentences(&text).iter().find(|r| r.0 > at) {
+            return Some(self.para_pos(first, s));
+        }
+        let end = self.para_pos(first, text.len());
+        if end.line < self.last() {
+            Some(Pos::new(end.line + 1, 0))
+        } else if p < end {
+            Some(end)
+        } else {
+            None
+        }
+    }
+
+    /// `(`: the start of this sentence, or of the one before.
+    pub fn sentence_back(&self, p: Pos) -> Option<Pos> {
+        let blank = |l: usize| self.lines[l].trim().is_empty();
+        let (line, at) = if blank(p.line) {
+            let l = (0..p.line).rev().find(|&l| !blank(l))?;
+            (l, usize::MAX)
+        } else {
+            (p.line, 0)
+        };
+        let (text, first) = self.para_text(line);
+        let at = if at == 0 { self.para_off(first, p) } else { at };
+        match crate::uni::sentences(&text).iter().rev().find(|r| r.0 < at) {
+            Some(&(s, _)) => Some(self.para_pos(first, s)),
+            None if first > 0 => Some(Pos::new(first - 1, 0)),
+            None => None,
+        }
+    }
+
+    /// `is` `as`: `count` sentences from the one under the cursor. `as`
+    /// takes the white space after them, or before when there is none.
+    pub fn obj_sentence(&self, p: Pos, around: bool, count: usize) -> Option<(Pos, Pos)> {
+        if self.lines[p.line].trim().is_empty() {
+            return None;
+        }
+        let (text, first) = self.para_text(p.line);
+        let at = self.para_off(first, p);
+        let all = crate::uni::sentences(&text);
+        let i = all.iter().rposition(|r| r.0 <= at).unwrap_or(0);
+        let j = (i + count.max(1) - 1).min(all.len().checked_sub(1)?);
+        let (mut s, mut e) = (all[i].0, all[j].1);
+        let body = text[..e].trim_end().len();
+        if !around {
+            e = body;
+        } else if e == body {
+            s = text[..s].trim_end().len();
+        }
+        Some((self.para_pos(first, s), self.para_pos(first, e)))
     }
 
     /// `ip` `ap`: first and last line.

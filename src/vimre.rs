@@ -254,7 +254,7 @@ pub fn translate(pat: &str, ignorecase: bool, smartcase: bool) -> Result<Regex, 
                 skip = false;
             } else if c == '\\' {
                 skip = true;
-            } else if c.is_uppercase() {
+            } else if crate::uni::is_upper(c) {
                 up = true;
             }
         }
@@ -325,8 +325,8 @@ pub fn expand(parts: &[Rep], caps: &Captures, out: &mut String) {
     let mut push = |text: &str, one: &mut Option<bool>, all: &Option<bool>| {
         for c in text.chars() {
             match one.take().or(*all) {
-                Some(true) => out.extend(c.to_uppercase()),
-                Some(false) => out.extend(c.to_lowercase()),
+                Some(true) => crate::uni::to_upper(c, out),
+                Some(false) => crate::uni::to_lower(c, out),
                 None => out.push(c),
             }
         }

@@ -2,7 +2,7 @@
 //! rendering. The command interpreters live in `normal`, `insert`,
 //! `cmdline` and `ex`.
 
-use crate::buffer::{Buffer, Pos, char_width, col_at_vcol, vcol_of};
+use crate::buffer::{Buffer, Pos, cluster_width, clusters, col_at_vcol, vcol_of};
 use crate::key::{Key, show_keys};
 use crate::syntax::{self, Hl};
 use crate::term::{self, BOLD, CursorShape, ITALIC, Input, REVERSE, Style, Term};
@@ -374,72 +374,60 @@ fn hl_style(h: Hl) -> Style {
     }
 }
 
-struct DCell {
+struct DCell<'a> {
     ch: char,
-    comb: char,
+    /// The rest of the grapheme cluster.
+    ext: &'a str,
     w: usize,
     byte: usize,
     vcol: usize,
     style: Style,
 }
 
-fn layout_cells(text: &str, ts: usize, list: bool, hl: &[Hl], limit: usize) -> Vec<DCell> {
+fn layout_cells<'a>(
+    text: &'a str,
+    ts: usize,
+    list: bool,
+    hl: &[Hl],
+    limit: usize,
+) -> Vec<DCell<'a>> {
     let mut v = 0;
     let mut out: Vec<DCell> = Vec::new();
-    for (i, c) in text.char_indices() {
+    for (i, g) in clusters(text) {
         if v > limit {
             break;
         }
         let style = hl.get(i).map_or(Style::NONE, |h| hl_style(*h));
+        let (c, ext) = term::split_cluster(g);
+        let mut cell = |ch, w, vcol, style| {
+            out.push(DCell {
+                ch,
+                ext: "",
+                w,
+                byte: i,
+                vcol,
+                style,
+            })
+        };
         if c == '\t' {
             let w = ts - v % ts;
             for k in 0..w {
-                let (ch, style) = match (list, k) {
-                    (false, _) => (' ', style),
-                    (true, 0) => ('>', NONTEXT),
-                    (true, _) => ('-', NONTEXT),
-                };
-                out.push(DCell {
-                    ch,
-                    comb: '\0',
-                    w: 1,
-                    byte: i,
-                    vcol: v + k,
-                    style,
-                });
+                match (list, k) {
+                    (false, _) => cell(' ', 1, v + k, style),
+                    (true, 0) => cell('>', 1, v + k, NONTEXT),
+                    (true, _) => cell('-', 1, v + k, NONTEXT),
+                }
             }
             v += w;
         } else if (c as u32) < 0x20 || c == '\x7f' {
-            let shown = ((c as u8) ^ 0x40) as char;
-            out.push(DCell {
-                ch: '^',
-                comb: '\0',
-                w: 1,
-                byte: i,
-                vcol: v,
-                style: NONTEXT,
-            });
-            out.push(DCell {
-                ch: shown,
-                comb: '\0',
-                w: 1,
-                byte: i,
-                vcol: v + 1,
-                style: NONTEXT,
-            });
+            cell('^', 1, v, NONTEXT);
+            cell(((c as u8) ^ 0x40) as char, 1, v + 1, NONTEXT);
             v += 2;
         } else {
-            let w = term::char_cells(c);
-            if w == 0 {
-                match out.last_mut() {
-                    Some(last) if last.comb == '\0' && last.ch != '\0' => last.comb = c,
-                    _ => {}
-                }
-                continue;
-            }
+            let w = cluster_width(g, v, ts);
             out.push(DCell {
                 ch: c,
-                comb: '\0',
+                ext,
                 w,
                 byte: i,
                 vcol: v,
@@ -456,9 +444,10 @@ fn layout_cells(text: &str, ts: usize, list: bool, hl: &[Hl], limit: usize) -> V
 fn rows_and_cursor(text: &str, col: Option<usize>, ts: usize, tw: usize) -> (usize, usize) {
     let tw = tw.max(1);
     let (mut x, mut row, mut v, mut crow) = (0, 0, 0, 0);
-    for (i, c) in text.char_indices() {
-        let w = char_width(c, v, ts);
+    for (i, g) in clusters(text) {
+        let w = cluster_width(g, v, ts);
         v += w;
+        let c = g.chars().next().unwrap_or(' ');
         if c == '\t' || (c as u32) < 0x20 || c == '\x7f' {
             for _ in 0..w {
                 if x + 1 > tw {
@@ -1105,7 +1094,7 @@ impl Editor {
         let span = |p: Pos| {
             let line = &b.lines[p.line];
             let v = vcol_of(line, p.col, ts);
-            let end = v + b.char_at(p).map_or(1, |ch| char_width(ch, v, ts));
+            let end = v + b.width_at(p, v, ts);
             // On a tab the cursor sits in its last column.
             (
                 if b.char_at(p) == Some('\t') {
@@ -1659,7 +1648,7 @@ impl Editor {
             } else {
                 let line = &buf.lines[cur.line];
                 let v0 = vcol_of(line, cur.col, ts);
-                let cw = buf.char_at(cur).map_or(1, |c| char_width(c, v0, ts));
+                let cw = buf.width_at(cur, v0, ts);
                 let v1 = if insertish { v0 } else { v0 + cw - 1 };
                 if v0 < win.left {
                     win.left = v0;
@@ -1806,10 +1795,7 @@ impl Editor {
                         x = 0;
                     }
                     if let Some((sx, py)) = place(row, x) {
-                        term.put(sx, py, c.ch, c.style);
-                        if c.comb != '\0' {
-                            term.put_comb(sx, py, c.comb);
-                        }
+                        term.put_wide(sx, py, c.ch, c.ext, c.w, c.style);
                         if cur_idx == Some(i) {
                             cursor_xy = Some((sx, py));
                         }
@@ -1839,10 +1825,7 @@ impl Editor {
                     if x + c.w > tw {
                         break;
                     }
-                    term.put(x0 + x, sy, c.ch, c.style);
-                    if c.comb != '\0' {
-                        term.put_comb(x0 + x, sy, c.comb);
-                    }
+                    term.put_wide(x0 + x, sy, c.ch, c.ext, c.w, c.style);
                     if cur_idx == Some(i) {
                         cursor_xy = Some((x0 + x, sy));
                     }
@@ -1909,10 +1892,8 @@ impl Editor {
                 .collect();
             self.term.put(0, y, c.prompt, Style::NONE);
             self.term.put_str(1, y, &shown, Style::NONE, w);
-            let x: usize = c.text[start..c.pos]
-                .iter()
-                .map(|&ch| term::char_cells(ch).max(1))
-                .sum();
+            let before: String = c.text[start..c.pos].iter().collect();
+            let x = crate::buffer::str_width(&before, 1);
             return Some(((1 + x).min(w - 1), y));
         }
         let mut right_edge = w;

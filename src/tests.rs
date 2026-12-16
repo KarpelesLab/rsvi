@@ -757,7 +757,10 @@ fn misc_edits() {
     assert_eq!(run("a b", "wi<C-o>~x<Esc>"), "a Bx");
     let mut e = ed("héllo");
     feed(&mut e, "lga");
-    assert_eq!(msg(&e), "<é> 233, Hex e9, Oct 351");
+    assert_eq!(
+        msg(&e),
+        "<é> 233, Hex e9, Oct 351, LATIN SMALL LETTER E WITH ACUTE"
+    );
 }
 
 #[test]
@@ -957,7 +960,7 @@ fn wide_and_odd_text() {
     e.render();
     assert_eq!(e.term.row_text(0).trim_end(), "日本語  x");
     assert_eq!(e.term.row_text(1).trim_end(), "^Actl");
-    assert_eq!(e.term.row_text(2).trim_end(), "e!");
+    assert_eq!(e.term.row_text(2).trim_end(), "e\u{301}!");
     feed(&mut e, "$");
     assert_eq!(e.cursor(), Pos::new(0, 10));
     feed(&mut e, "jx");
@@ -989,4 +992,217 @@ fn cell_widths() {
     ] {
         assert_eq!(char_cells(c), w, "U+{:04X}", c as u32);
     }
+}
+
+/// A family emoji (three people joined), a flag, a decomposed é, Korean
+/// written with conjoining jamo, and Devanagari with a vowel sign.
+const FAMILY: &str = "👨\u{200d}👩\u{200d}👧";
+const FLAG: &str = "🇯🇵";
+
+#[test]
+fn grapheme_clusters() {
+    // The cursor steps over whole characters.
+    let line = format!("a{FAMILY}b{FLAG}e\u{301}c");
+    let mut e = ed(&line);
+    let stops: Vec<usize> = (0..6)
+        .map(|_| {
+            let c = e.cursor().col;
+            feed(&mut e, "l");
+            c
+        })
+        .collect();
+    let fam = 1 + FAMILY.len();
+    assert_eq!(
+        stops,
+        [
+            0,
+            1,
+            fam,
+            fam + 1,
+            fam + 1 + FLAG.len(),
+            fam + 1 + FLAG.len() + 3
+        ]
+    );
+    feed(&mut e, "0lh");
+    assert_eq!(e.cursor().col, 0);
+    feed(&mut e, "$hh");
+    assert_eq!(e.cursor().col, fam + 1);
+
+    // Deleting, replacing and yanking take the whole character.
+    assert_eq!(run(&line, "lx"), format!("ab{FLAG}e\u{301}c"));
+    assert_eq!(run(&line, "$hx"), format!("a{FAMILY}b{FLAG}c"));
+    assert_eq!(run(&line, "$X"), format!("a{FAMILY}b{FLAG}c"));
+    assert_eq!(run(&line, "3lrz"), format!("a{FAMILY}bze\u{301}c"));
+    assert_eq!(
+        run(&line, "lylP"),
+        format!("a{FAMILY}{FAMILY}b{FLAG}e\u{301}c")
+    );
+    assert_eq!(run(&line, "lvly$p"), format!("{line}{FAMILY}b"));
+    assert_eq!(run(&line, "ld2l"), format!("a{FLAG}e\u{301}c"));
+    assert_eq!(run(&line, "A<BS><BS>!<Esc>"), format!("a{FAMILY}b{FLAG}!"));
+    assert_eq!(run(&line, "lRxy<Esc>"), format!("axy{FLAG}e\u{301}c"));
+    assert_eq!(run(&line, "lRxy<BS><BS><Esc>"), line);
+    assert_eq!(run(&line, "l3~"), format!("a{FAMILY}B{FLAG}e\u{301}c"));
+    assert_eq!(run("e\u{301}e\u{301}", "vy$p"), "e\u{301}e\u{301}e\u{301}");
+    assert_eq!(
+        run("가각", "lx"),
+        "가",
+        "jamo syllables are one character each"
+    );
+    assert_eq!(run("\u{1100}\u{1161}\u{11a8}x", "x"), "x");
+    assert_eq!(run("कि!", "x"), "!");
+
+    // Search and other jumps never leave the cursor inside a character.
+    let mut e = ed(&format!("xx{FAMILY}yy"));
+    feed(&mut e, "/👩<CR>");
+    assert_eq!(e.cursor().col, 2);
+    feed(&mut e, "0f👧");
+    assert_eq!(e.cursor().col, 2);
+}
+
+#[test]
+fn cluster_rendering() {
+    let mut e = ed(&format!(
+        "a{FAMILY}b{FLAG}c\n{FAMILY}{FAMILY}\n\u{301}x\n❤\u{fe0f}!"
+    ));
+    e.render();
+    // Each sequence takes two cells; the cluster stays whole in its cell.
+    assert_eq!(e.term.row_text(0).trim_end(), format!("a{FAMILY}b{FLAG}c"));
+    assert_eq!(
+        e.term.row_text(0).chars().filter(|c| *c == ' ').count(),
+        40 - 7
+    );
+    assert_eq!(e.term.row_text(2).trim_end(), " \u{301}x");
+    assert_eq!(e.term.row_text(3).trim_end(), "❤\u{fe0f}!");
+    feed(&mut e, "$");
+    assert_eq!(
+        crate::buffer::vcol_of(&e.buf().lines[0], e.cursor().col, 8),
+        6
+    );
+    // Block selections cut on display columns.
+    assert_eq!(run(&format!("{FAMILY}x\nabc"), "<C-v>jld"), "x\nc");
+    assert_eq!(
+        run(&format!("{FAMILY}x\nabc"), "jll<C-v>kd"),
+        format!("{FAMILY}\nab")
+    );
+}
+
+#[test]
+fn case_mapping() {
+    assert_eq!(run("straße", "gUU"), "STRASSE");
+    assert_eq!(run("ǅ ǆ Ǆ", "g~~"), "ǆ Ǆ ǆ");
+    assert_eq!(run("ÉCOLE Ωmega", "guu"), "école ωmega");
+    assert_eq!(run("ﬁn", "~"), "FIn");
+    assert_eq!(run("élan", ":s/\\w\\+/\\u&/<CR>"), "Élan");
+    assert_eq!(run("b\nÄ\na\nä\nB", ":sort i<CR>"), "a\nb\nB\nÄ\nä");
+    assert_eq!(run("b\nÄ\na\nä\nB", ":sort iu<CR>"), "a\nb\nÄ");
+    assert_eq!(run("b\nÄ\na\nz\nB", ":sort<CR>"), "B\na\nb\nz\nÄ");
+    assert_eq!(run("b\nÄ\na\nz\nB", ":sort l<CR>"), "a\nÄ\nb\nB\nz");
+    // Smart case notices capitals outside ASCII.
+    let mut e = ed("école\nÉcole");
+    feed(&mut e, ":set ic scs<CR>/École<CR>");
+    assert_eq!(cur(&e), (1, 0));
+    feed(&mut e, "/école<CR>");
+    assert_eq!(cur(&e), (0, 0));
+}
+
+#[test]
+fn word_classes() {
+    // Scripts written without spaces break into words where the script
+    // changes.
+    assert_eq!(run("日本語のテキストです", "dw"), "のテキストです");
+    assert_eq!(run("日本語のテキストです", "wdw"), "日本語テキストです");
+    assert_eq!(run("日本語のテキストです", "wwdiw"), "日本語のです");
+    assert_eq!(run("コーヒーを飲む", "dw"), "を飲む");
+    assert_eq!(run("한국어 text", "dw"), "text");
+    assert_eq!(run("naïve café", "dw"), "café");
+    assert_eq!(run("cafe\u{301} au lait", "dw"), "au lait");
+    assert_eq!(run("cafe\u{301} au lait", "diw"), " au lait");
+    assert_eq!(run("x😀y", "wdw"), "xy");
+    assert_eq!(run("привет, мир", "wdw"), "приветмир");
+    assert_eq!(run("a_b٣ c", "dw"), "c");
+    assert_eq!(run("über uns", "*x"), "ber uns");
+}
+
+#[test]
+fn sentences() {
+    let text = "One two. Three four!  Five\nsix? Seven.\n\nNext para. Last one.";
+    let mut e = ed(text);
+    for (keys, want) in [
+        (")", (0, 9)),
+        (")", (0, 22)),
+        (")", (1, 5)),
+        (")", (2, 0)),
+        (")", (3, 0)),
+        (")", (3, 11)),
+        (")", (3, 19)),
+        ("(", (3, 11)),
+        ("(", (3, 0)),
+        ("(", (2, 0)),
+        ("(", (1, 5)),
+        ("(", (0, 22)),
+        ("2(", (0, 0)),
+        ("3)", (1, 5)),
+        ("gg4l(", (0, 0)),
+        ("``", (0, 4)),
+    ] {
+        feed(&mut e, keys);
+        assert_eq!(cur(&e), want, "after {keys}");
+    }
+    feed(&mut e, "gg(");
+    assert_eq!(cur(&e), (0, 0));
+    assert_eq!(
+        run(text, "d)"),
+        "Three four!  Five\nsix? Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "wwwwd("),
+        "One two. four!  Five\nsix? Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "wwwdis"),
+        "One two.   Five\nsix? Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "wwwdas"),
+        "One two. Five\nsix? Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "wwwd2as"),
+        "One two. Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "jcisX<Esc>"),
+        "One two. Three four!  X Seven.\n\nNext para. Last one."
+    );
+    assert_eq!(
+        run(text, "G$das"),
+        "One two. Three four!  Five\nsix? Seven.\n\nNext para."
+    );
+    assert_eq!(
+        run(text, "wwwvisy$p").lines().next(),
+        Some("One two. Three four!  FiveThree four!")
+    );
+    assert_eq!(run(text, "jjdis"), text);
+    // Abbreviations and decimals do not end a sentence.
+    assert_eq!(run("It costs 3.5 units, e.g. here. Done.", "d)"), "Done.");
+    assert_eq!(run("これは文です。次の文です。", "d)"), "次の文です。");
+}
+
+#[test]
+fn character_info() {
+    let mut e = ed(&format!("€e\u{301}{FLAG}"));
+    feed(&mut e, "ga");
+    assert_eq!(msg(&e), "<€> 8364, Hex 20ac, Oct 20254, EURO SIGN");
+    feed(&mut e, "lga");
+    assert_eq!(
+        msg(&e),
+        "<e> 101, Hex 65, Oct 145, LATIN SMALL LETTER E  < \u{301}> 769, Hex 301, Oct 1401, COMBINING ACUTE ACCENT"
+    );
+    feed(&mut e, "lga");
+    assert!(
+        msg(&e).contains("REGIONAL INDICATOR SYMBOL LETTER J") && msg(&e).contains("LETTER P"),
+        "{}",
+        msg(&e)
+    );
 }

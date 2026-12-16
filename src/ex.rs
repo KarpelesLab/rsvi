@@ -939,6 +939,8 @@ impl Editor {
     fn ex_sort(&mut self, rg: &Rg, args: &str, reverse: bool) -> R {
         let (a, b) = self.lines(rg, true)?;
         let (numeric, icase, unique) = (args.contains('n'), args.contains('i'), args.contains('u'));
+        // `l`: dictionary order (Unicode collation) instead of code point order.
+        let locale = args.contains('l');
         let mut v: Vec<String> = self.buf().lines[a..=b].to_vec();
         let num = |l: &String| -> i64 {
             let s = l.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-');
@@ -950,8 +952,10 @@ impl Editor {
         };
         if numeric {
             v.sort_by_key(num);
+        } else if locale {
+            v.sort_by(|x, y| crate::uni::collate(x, y));
         } else if icase {
-            v.sort_by_key(|l| l.to_lowercase());
+            v.sort_by_cached_key(|l| crate::uni::fold(l));
         } else {
             v.sort();
         }
@@ -961,7 +965,7 @@ impl Editor {
         if unique {
             v.dedup_by(|x, y| {
                 if icase {
-                    x.to_lowercase() == y.to_lowercase()
+                    crate::uni::fold(x) == crate::uni::fold(y)
                 } else {
                     x == y
                 }

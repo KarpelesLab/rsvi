@@ -13,7 +13,8 @@ Requires Rust 1.95 or later. Runs on Linux and macOS.
 
 The terminal layer (raw mode, input decoding, rendering) is written from
 scratch on top of [oscall](https://github.com/KarpelesLab/oscall); there is
-no curses or terminal library underneath. Character widths come from
+no curses or terminal library underneath. Everything Unicode (segmentation,
+widths, case mapping, character names, collation) comes from
 [intl](https://github.com/KarpelesLab/intlrs). The only other dependency is
 `regex`.
 
@@ -35,7 +36,7 @@ Type `:help` inside the editor for the command reference.
 - Normal, insert, replace, visual (character, line, block) and command-line
   modes; counts, registers, marks, the jump list.
 - Operators `d c y > < g~ gu gU g? gq !` with motions and the text objects
-  `iw aw iW aW ip ap i" a" i' a' i( a( i[ a[ i{ a{ i< a<`.
+  `iw aw iW aW is as ip ap i" a" i' a' i( a( i[ a[ i{ a{ i< a<`.
 - Undo and redo without limit, `.` repeat, macros (`q`, `@`).
 - Search with `/ ? n N * #`, and `:s`, `:g`, `:v` using Vim pattern syntax.
 - Ex commands with ranges: `:w :q :e :r :d :m :t :j :normal :sort :!` and more.
@@ -45,8 +46,12 @@ Type `:help` inside the editor for the command reference.
 - The system clipboard as registers `"+` and `"*` (through `wl-copy`,
   `xclip`, `xsel` or `pbcopy`, whichever is installed).
 - Mappings (`:map`, `:nmap`, `:vmap`, `:imap`) and options (`:set`).
-- UTF-8, wide and combining characters; Latin-1 and CRLF files are kept as
-  they are.
+- Text in any script: the cursor moves by grapheme cluster (a letter with its
+  accents, a flag or an emoji sequence is one character), word motions know
+  where kanji, kana and hangul words break, sentence motions follow the
+  Unicode rules, case changes are full Unicode mappings, `ga` names code
+  points and `:sort l` sorts in dictionary order.
+- Latin-1 and CRLF files are kept as they are.
 
 ## Configuration
 
@@ -67,5 +72,5 @@ The defaults follow classic Vim: no autoindent, no search highlighting,
 - The mouse, by design.
 - Back references inside a pattern, `\zs`, `\ze` and lookaround (patterns
   are translated for the `regex` crate). `\1` in a `:s` replacement works.
-- The `=` operator, sentence motions (`(` `)`), tag text objects, folds,
+- The `=` operator, tag text objects, folds,
   tab pages, Vim script.

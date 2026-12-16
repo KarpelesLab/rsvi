@@ -4,6 +4,7 @@
 //! escape sequences. Mouse reporting is never requested; on entry it is
 //! explicitly switched off in case a previous program left it enabled.
 
+use crate::buffer::{cluster_width, clusters};
 use crate::key::Key;
 use intl::unicode::{GeneralCategory as Gc, east_asian_width, general_category};
 use oscall::event::{self, Interest};
@@ -59,17 +60,18 @@ impl Style {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Cell {
-    /// `'\0'` marks the right half of a wide character.
+    /// `'\0'` marks a cell covered by the character to its left.
     ch: char,
-    comb: char,
+    /// The rest of the grapheme cluster: combining marks, joiners.
+    ext: Option<Box<str>>,
     style: Style,
 }
 
 const BLANK: Cell = Cell {
     ch: ' ',
-    comb: '\0',
+    ext: None,
     style: Style::NONE,
 };
 
@@ -142,6 +144,15 @@ pub struct Term {
     prev: Vec<Cell>,
     force: bool,
     shape: Option<CursorShape>,
+}
+
+/// Splits a cluster into the character that gets the cell and the rest.
+/// A cluster that starts with a combining mark is given a space to sit on.
+pub fn split_cluster(g: &str) -> (char, &str) {
+    match g.chars().next() {
+        Some(c) if char_cells(c) > 0 || (c as u32) < 0x20 => (c, &g[c.len_utf8()..]),
+        _ => (' ', g),
+    }
 }
 
 /// Number of screen cells `c` takes: 0 for combining marks and invisible
@@ -224,11 +235,14 @@ impl Term {
     /// The text of one screen row of the current frame.
     #[cfg(test)]
     pub fn row_text(&self, y: usize) -> String {
-        self.cells[y * self.w..(y + 1) * self.w]
-            .iter()
-            .filter(|c| c.ch != '\0')
-            .map(|c| c.ch)
-            .collect()
+        let mut out = String::new();
+        for c in &self.cells[y * self.w..(y + 1) * self.w] {
+            if c.ch != '\0' {
+                out.push(c.ch);
+                out.push_str(c.ext.as_deref().unwrap_or(""));
+            }
+        }
+        out
     }
 
     fn write(&mut self, data: &[u8]) {
@@ -552,7 +566,29 @@ impl Term {
 
     /// Draws one character; returns the number of columns it took.
     pub fn put(&mut self, x: usize, y: usize, ch: char, style: Style) -> usize {
-        if y >= self.h || x >= self.w {
+        let w = char_cells(ch);
+        if w == 0 {
+            // A lone combining character joins the cell before it.
+            if x > 0 {
+                self.put_ext(x - 1, y, ch.encode_utf8(&mut [0; 4]));
+            }
+            return 0;
+        }
+        self.put_wide(x, y, ch, "", w, style)
+    }
+
+    /// Draws a grapheme cluster: its first character, the rest of it, and
+    /// the `w` columns the whole takes. Returns the columns used.
+    pub fn put_wide(
+        &mut self,
+        x: usize,
+        y: usize,
+        ch: char,
+        ext: &str,
+        w: usize,
+        style: Style,
+    ) -> usize {
+        if y >= self.h || x >= self.w || w == 0 {
             return 0;
         }
         let ch = if (ch as u32) < 0x20 || ch == '\x7f' {
@@ -560,41 +596,45 @@ impl Term {
         } else {
             ch
         };
-        let w = char_cells(ch);
         let i = y * self.w + x;
-        if w == 0 {
-            if x > 0 {
-                self.cells[i - 1].comb = ch;
-            }
-            return 0;
-        }
-        if w == 2 {
-            if x + 1 >= self.w {
-                self.cells[i] = Cell {
+        if x + w > self.w {
+            // No room for all of it: leave the edge blank.
+            for c in &mut self.cells[i..(y + 1) * self.w] {
+                *c = Cell {
                     ch: ' ',
-                    comb: '\0',
+                    ext: None,
                     style,
                 };
-                return 1;
             }
-            self.cells[i + 1] = Cell {
+            return self.w - x;
+        }
+        for c in &mut self.cells[i + 1..i + w] {
+            *c = Cell {
                 ch: '\0',
-                comb: '\0',
+                ext: None,
                 style,
             };
         }
         self.cells[i] = Cell {
             ch,
-            comb: '\0',
+            ext: (!ext.is_empty()).then(|| ext.into()),
             style,
         };
         w
     }
 
-    /// Attaches a combining character to the cell at `x`.
-    pub fn put_comb(&mut self, x: usize, y: usize, ch: char) {
+    /// Appends combining characters to the cell at `x`.
+    pub fn put_ext(&mut self, x: usize, y: usize, ext: &str) {
         if y < self.h && x < self.w {
-            self.cells[y * self.w + x].comb = ch;
+            let mut i = y * self.w + x;
+            // Step back onto the character that owns this cell.
+            while self.cells[i].ch == '\0' && i > y * self.w {
+                i -= 1;
+            }
+            let c = &mut self.cells[i];
+            let mut s = String::from(c.ext.as_deref().unwrap_or(""));
+            s.push_str(ext);
+            c.ext = Some(s.into());
         }
     }
 
@@ -607,12 +647,14 @@ impl Term {
         style: Style,
         max_x: usize,
     ) -> usize {
-        for c in s.chars() {
-            let c = if c == '\t' { ' ' } else { c };
-            if x + char_cells(c).max(1) > max_x.min(self.w) {
+        for (_, g) in clusters(s) {
+            let g = if g == "\t" { " " } else { g };
+            let w = cluster_width(g, 0, 8);
+            if x + w > max_x.min(self.w) {
                 break;
             }
-            x += self.put(x, y, c, style);
+            let (ch, ext) = split_cluster(g);
+            x += self.put_wide(x, y, ch, ext, w, style);
         }
         x
     }
@@ -644,9 +686,7 @@ impl Term {
                     cur = c.style;
                 }
                 out.push(c.ch);
-                if c.comb != '\0' {
-                    out.push(c.comb);
-                }
+                out.push_str(c.ext.as_deref().unwrap_or(""));
             }
         }
         out.push_str("\x1b[0m");
@@ -663,7 +703,7 @@ impl Term {
         }
         out.push_str("\x1b[?2026l");
         self.write(out.as_bytes());
-        self.prev.copy_from_slice(&self.cells);
+        self.prev.clone_from_slice(&self.cells);
         self.force = false;
     }
 }

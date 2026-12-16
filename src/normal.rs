@@ -1,9 +1,10 @@
 //! Normal and visual mode: motions, operators, and the other commands.
 
-use crate::buffer::{Pos, block_cols, char_width, col_at_vcol, str_width, vcol_of};
+use crate::buffer::{Pos, block_cols, clusters, col_at_vcol, str_width, vcol_of};
 use crate::editor::{Editor, MapMode, R, VKind, VisDot, cancel, want_col};
 use crate::insert::{BlockIns, Ins};
 use crate::key::Key;
+use crate::uni;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MK {
@@ -63,10 +64,9 @@ pub fn make_indent(w: usize, ts: usize, et: bool) -> String {
 
 fn map_case(op: Op, c: char, out: &mut String) {
     match op {
-        Op::Upper => out.extend(c.to_uppercase()),
-        Op::Lower => out.extend(c.to_lowercase()),
-        Op::Tilde if c.is_uppercase() => out.extend(c.to_lowercase()),
-        Op::Tilde => out.extend(c.to_uppercase()),
+        Op::Upper => uni::to_upper(c, out),
+        Op::Lower => uni::to_lower(c, out),
+        Op::Tilde => uni::swap_case(c, out),
         Op::Rot13 => out.push(match c {
             'a'..='z' => (((c as u8 - b'a') + 13) % 26 + b'a') as char,
             'A'..='Z' => (((c as u8 - b'A') + 13) % 26 + b'A') as char,
@@ -332,6 +332,23 @@ impl Editor {
                 }
                 Self::jump_target(p, MK::Excl)
             }
+            Key::Char(c @ ('(' | ')')) => {
+                let b = self.buf();
+                let mut p = cur;
+                for _ in 0..n {
+                    let next = if c == ')' {
+                        b.sentence_fwd(p)
+                    } else {
+                        b.sentence_back(p)
+                    };
+                    match next {
+                        Some(q) => p = q,
+                        None if p == cur => return cancel(),
+                        None => break,
+                    }
+                }
+                Self::jump_target(p, MK::Excl)
+            }
             Key::Char(c @ ('H' | 'M' | 'L')) => {
                 let (top, th) = (self.win().top, self.win().th.max(1));
                 let b = self.buf();
@@ -560,6 +577,14 @@ impl Editor {
             Key::Char('[' | ']') => pair('[', ']'),
             Key::Char('{' | '}' | 'B') => pair('{', '}'),
             Key::Char('<' | '>') => pair('<', '>'),
+            Key::Char('s') => {
+                let (s, e) = b.obj_sentence(cur, around, n).ok_or_else(String::new)?;
+                Ok(Range {
+                    s,
+                    e,
+                    kind: RK::Char,
+                })
+            }
             Key::Char('p') => {
                 let (s, e) = b.obj_para(cur.line, around, n);
                 Ok(Range {
@@ -874,8 +899,8 @@ impl Editor {
             let b = self.buf_mut();
             let line0 = &b.lines[cur.line];
             let mut vc = vcol_of(line0, cur.col, ts);
-            if !before && let Some(c) = b.char_at(cur) {
-                vc += char_width(c, vc, ts);
+            if !before && !b.cluster_at(cur).is_empty() {
+                vc += b.width_at(cur, vc, ts);
             }
             for (i, seg) in segs.iter().enumerate() {
                 let l = cur.line + i;
@@ -1125,7 +1150,7 @@ impl Editor {
                     _ => return cancel(),
                 };
                 let r = self.chars_range(n, false);
-                if self.buf().text_range(r.s, r.e).chars().count() < n {
+                if clusters(&self.buf().text_range(r.s, r.e)).count() < n {
                     return cancel();
                 }
                 let b = self.buf_mut();
@@ -1400,15 +1425,28 @@ impl Editor {
                 })
             }
             Key::Char('a') => {
-                match self.buf().char_at(cur) {
-                    Some(c) => self.info(format!(
-                        "<{}> {}, Hex {:02x}, Oct {:03o}",
-                        c.escape_debug(),
-                        c as u32,
-                        c as u32,
-                        c as u32
-                    )),
-                    None => self.info("NUL"),
+                // Every code point of the character under the cursor.
+                let parts: Vec<String> = self
+                    .buf()
+                    .cluster_at(cur)
+                    .chars()
+                    .map(|c| {
+                        let shown = if crate::term::char_cells(c) == 0 {
+                            format!(" {c}")
+                        } else {
+                            c.escape_debug().to_string()
+                        };
+                        let name = uni::name(c).map(|n| format!(", {n}")).unwrap_or_default();
+                        format!(
+                            "<{shown}> {}, Hex {:02x}, Oct {:03o}{name}",
+                            c as u32, c as u32, c as u32
+                        )
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    self.info("NUL");
+                } else {
+                    self.info(parts.join("  "));
                 }
                 Ok(())
             }
@@ -1507,14 +1545,10 @@ impl Editor {
             let text = &b.lines[line];
             let col = match v.kind {
                 VKind::Line => 0,
-                VKind::Char if v.lines == 0 => text[cur.col.min(text.len())..]
-                    .char_indices()
+                VKind::Char if v.lines == 0 => clusters(&text[cur.col.min(text.len())..])
                     .nth(v.cols.saturating_sub(1))
                     .map_or(text.len(), |(i, _)| cur.col + i),
-                VKind::Char => text
-                    .char_indices()
-                    .nth(v.cols)
-                    .map_or(text.len(), |(i, _)| i),
+                VKind::Char => clusters(text).nth(v.cols).map_or(text.len(), |(i, _)| i),
                 VKind::Block => {
                     let l = vcol_of(&b.lines[cur.line], cur.col, ts);
                     col_at_vcol(text, l + v.cols.saturating_sub(1), ts)
@@ -1755,9 +1789,9 @@ impl Editor {
         let cols = match sel.kind {
             VKind::Line => 0,
             VKind::Char if lines == 0 => {
-                b.lines[sel.s.line][sel.s.col..sel.e.col].chars().count() + 1
+                clusters(&b.lines[sel.s.line][sel.s.col..sel.e.col]).count() + 1
             }
-            VKind::Char => b.lines[sel.e.line][..sel.e.col].chars().count(),
+            VKind::Char => clusters(&b.lines[sel.e.line][..sel.e.col]).count(),
             VKind::Block => sel.r - sel.l,
         };
         self.pending_vis = Some(VisDot {

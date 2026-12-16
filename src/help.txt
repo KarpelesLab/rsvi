@@ -17,7 +17,7 @@ rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
     0 ^ $ g_ |      line start, first non-blank, line end, last non-blank, column
     gg G {n}G       first line, last line, line n      {n}%  n percent
     f t F T ; ,     find character on the line, repeat, repeat reversed
-    % { }           matching bracket, paragraph back / forward
+    % { } ( )       matching bracket, paragraph and sentence back / forward
     H M L           top, middle, bottom of the window
     n N * #         next / previous match, search word under cursor
     'a `a           jump to mark a (line / exact)      ''  previous position
@@ -29,7 +29,7 @@ rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
     > <             shift right / left
     g~ gu gU g?     toggle case, lowercase, uppercase, rot13
     gq              re-wrap to 'textwidth'      !   filter through a command
-    Text objects: iw aw iW aW ip ap i" a" i' a' i` a` i( a( i[ a[ i{ a{ i< a<
+    Text objects: iw aw iW aW is as ip ap i" a" i' a' i` a` i( a( i[ a[ i{ a{ i< a<
 
 ## Editing
 
@@ -65,7 +65,7 @@ rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
     :ls :b N :bn :bp :bd      buffers       :sp :vs :new :close :only   windows
     :{range}s/pat/rep/[gci]   substitute    & repeats it, :%&& on all lines
     :{range}g/pat/cmd  :v/pat/cmd           run cmd on matching / non-matching lines
-    :{range}d  y  m{addr}  t{addr}  j  >  <  normal {keys}  sort [n][u][i]  retab
+    :{range}d  y  m{addr}  t{addr}  j  >  <  normal {keys}  sort [n][u][i][l]  retab
     :!cmd  :{range}!cmd  :sh                shell command, filter, shell
     :set opt  noopt  opt?  opt=val          options (:set shows them all)
     :map :nmap :vmap :imap {lhs} {rhs}      mappings (never recursive); :unmap
@@ -78,6 +78,15 @@ rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
 Vim syntax: \( \) \| \+ \? \= \{n,m} \< \> . * [] ^ $ \d \w \s \a \l \u \x
 \c ignores case, \v switches to very-magic. Not supported: back references
 in a pattern, \zs, \ze, lookaround.
+
+## Text in any script
+
+A character is what you see as one: a letter with its accents, a flag or
+an emoji sequence is one cursor step and one x. Words break where the
+script changes in text written without spaces (kanji, kana, hangul).
+Sentences follow the Unicode rules, so "e.g." and "3.5" do not end one.
+ga names every code point under the cursor; :sort l sorts in dictionary
+order instead of code point order, :sort i ignores case in any alphabet.
 
 ## Options
 

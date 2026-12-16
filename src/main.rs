@@ -14,6 +14,7 @@ mod syntax;
 mod term;
 #[cfg(test)]
 mod tests;
+mod uni;
 mod vimre;
 
 use editor::Editor;

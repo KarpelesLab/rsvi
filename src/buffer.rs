@@ -1,6 +1,7 @@
 //! Text buffer: lines, edit primitives, undo history and file I/O.
 
 use crate::syntax;
+use intl::unicode::graphemes;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,63 @@ pub struct Buffer {
     saved_at: Option<usize>,
 }
 
+/// The grapheme clusters of a line with their byte offsets: what the
+/// user sees as one character (a letter with its accents, a flag, an emoji
+/// sequence) is one cursor position.
+pub struct Clusters<'a> {
+    s: &'a str,
+    i: usize,
+}
+
+pub fn clusters(s: &str) -> Clusters<'_> {
+    Clusters { s, i: 0 }
+}
+
+impl<'a> Iterator for Clusters<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        let b = self.s.as_bytes();
+        let i = self.i;
+        if i >= b.len() {
+            return None;
+        }
+        // Two ASCII bytes in a row always break; skip the segmenter.
+        let n = if b[i] < 0x80 && b.get(i + 1).is_none_or(|&c| c < 0x80) {
+            1
+        } else {
+            graphemes(&self.s[i..]).next().map_or(b.len() - i, str::len)
+        };
+        self.i = i + n;
+        Some((i, &self.s[i..i + n]))
+    }
+}
+
+/// Byte offset at which the cluster holding byte `col` starts.
+pub fn cluster_start(line: &str, col: usize) -> usize {
+    let b = line.as_bytes();
+    if col >= b.len() {
+        return b.len();
+    }
+    let ascii_break = |i: usize| i == 0 || (b[i] < 0x80 && b[i - 1] < 0x80);
+    if b[col] < 0x80 && ascii_break(col) {
+        return col;
+    }
+    // Segment from the nearest place that is certainly a boundary.
+    let mut i = col;
+    while !ascii_break(i) {
+        i -= 1;
+    }
+    let mut start = i;
+    for (o, g) in clusters(&line[i..]) {
+        start = i + o;
+        if start + g.len() > col {
+            break;
+        }
+    }
+    start
+}
+
 /// Display width of `c` at display column `vcol`.
 pub fn char_width(c: char, vcol: usize, ts: usize) -> usize {
     if c == '\t' {
@@ -64,14 +122,39 @@ pub fn char_width(c: char, vcol: usize, ts: usize) -> usize {
     }
 }
 
+/// Display width of the cluster `g` at display column `vcol`.
+pub fn cluster_width(g: &str, vcol: usize, ts: usize) -> usize {
+    let mut it = g.chars();
+    let Some(c) = it.next() else { return 0 };
+    if c.is_ascii() && it.as_str().is_empty() {
+        return char_width(c, vcol, ts);
+    }
+    let base = char_width(c, vcol, ts);
+    let mut w = base;
+    let mut emoji = false;
+    for x in it {
+        emoji |= x == '\u{fe0f}';
+        w += crate::term::char_cells(x);
+    }
+    if base == 2 {
+        // Emoji sequences and Hangul syllables draw as one wide glyph.
+        2
+    } else if emoji {
+        w.max(2)
+    } else {
+        // A mark with nothing to sit on still takes a cell.
+        w.max(1)
+    }
+}
+
 /// Display column at which the character at byte `col` starts.
 pub fn vcol_of(line: &str, col: usize, ts: usize) -> usize {
     let mut v = 0;
-    for (i, c) in line.char_indices() {
+    for (i, g) in clusters(line) {
         if i >= col {
             break;
         }
-        v += char_width(c, v, ts);
+        v += cluster_width(g, v, ts);
     }
     v
 }
@@ -84,8 +167,8 @@ pub fn str_width(line: &str, ts: usize) -> usize {
 /// line length when the line is shorter.
 pub fn col_at_vcol(line: &str, vcol: usize, ts: usize) -> usize {
     let mut v = 0;
-    for (i, c) in line.char_indices() {
-        let w = char_width(c, v, ts);
+    for (i, g) in clusters(line) {
+        let w = cluster_width(g, v, ts);
         if vcol < v + w {
             return i;
         }
@@ -100,8 +183,8 @@ pub fn block_cols(line: &str, l: usize, r: usize, eol: bool, ts: usize) -> (usiz
     let mut v = 0;
     let (mut a, mut z) = (line.len(), line.len());
     let mut found = false;
-    for (i, c) in line.char_indices() {
-        let w = char_width(c, v, ts);
+    for (i, g) in clusters(line) {
+        let w = cluster_width(g, v, ts);
         if !found && v + w > l {
             a = i;
             found = true;
@@ -169,18 +252,40 @@ impl Buffer {
         self.lines.len() - 1
     }
 
+    /// Byte offset of the character after the one at `col`.
     pub fn next_col(&self, line: usize, col: usize) -> usize {
-        col + self.lines[line][col..]
-            .chars()
-            .next()
-            .map_or(0, char::len_utf8)
+        let l = &self.lines[line];
+        match l.get(col..) {
+            Some(rest) => col + clusters(rest).next().map_or(0, |(_, g)| g.len()),
+            None => l.len(),
+        }
     }
 
+    /// Byte offset of the character before the one at `col`.
     pub fn prev_col(&self, line: usize, col: usize) -> usize {
-        self.lines[line][..col]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i)
+        let l = &self.lines[line];
+        match col.min(l.len()) {
+            0 => 0,
+            c => cluster_start(l, c - 1),
+        }
+    }
+
+    /// The whole character (grapheme cluster) at `p`; empty at the end of
+    /// a line.
+    pub fn cluster_at(&self, p: Pos) -> &str {
+        self.lines
+            .get(p.line)
+            .and_then(|l| l.get(p.col..))
+            .and_then(|rest| clusters(rest).next())
+            .map_or("", |(_, g)| g)
+    }
+
+    /// Display width of the character at `p` (1 at the end of a line).
+    pub fn width_at(&self, p: Pos, vcol: usize, ts: usize) -> usize {
+        match self.cluster_at(p) {
+            "" => 1,
+            g => cluster_width(g, vcol, ts),
+        }
     }
 
     pub fn char_at(&self, p: Pos) -> Option<char> {
@@ -198,9 +303,7 @@ impl Buffer {
                 p.col = self.prev_col(p.line, p.col);
             }
         } else {
-            while !l.is_char_boundary(p.col) {
-                p.col -= 1;
-            }
+            p.col = cluster_start(l, p.col);
         }
         p
     }
