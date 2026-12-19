@@ -2,3 +2,6 @@
 # Releases are a git tag and a GitHub Release carrying the binaries. Set
 # this to true to also publish the crate to crates.io.
 publish = false
+# The crate is not on crates.io, so the last release is found from the git
+# tags (v<version>) rather than the registry.
+git_only = true
