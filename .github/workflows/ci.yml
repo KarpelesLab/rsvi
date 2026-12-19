@@ -42,6 +42,9 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Clippy without the updater
+        run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
+
   msrv:
     name: Minimum supported Rust (1.95)
     runs-on: ubuntu-latest
@@ -104,3 +107,11 @@ jobs:
             docker run --rm -v "$PWD/target:/t:ro" --entrypoint "/opt/fullrust/qemu/$QEMU" \
               ghcr.io/karpeleslab/fullrust:latest "/t/${{ matrix.target }}/release/rsvi" --version
           fi
+
+      # The build of this commit, for trying it out before a release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rsvi-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/rsvi
+          if-no-files-found: error
+          retention-days: 14

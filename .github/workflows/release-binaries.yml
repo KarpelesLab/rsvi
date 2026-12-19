@@ -6,7 +6,9 @@ name: Release binaries
 #
 # Assets: `rsvi-<tag>-linux-<arch>.tar.gz` (x86_64, aarch64, i686, armv7) and
 # `rsvi-<tag>-macos-<arch>.tar.gz` (aarch64, x86_64), each holding the binary,
-# README.md and LICENSE, and `SHA256SUMS` over them.
+# README.md and LICENSE; `rsvi_<target-triple>.zst`, the bare binary
+# zstd-compressed, which is what `rsvi --upgrade` / `:upgrade` downloads; and
+# `SHA256SUMS` over all of them.
 
 on:
   workflow_dispatch:
@@ -92,11 +94,13 @@ jobs:
           mkdir -p staging dist
           cp target/${{ matrix.target }}/release/rsvi README.md LICENSE staging/
           tar -C staging -czf "dist/rsvi-${TAG}-linux-${{ matrix.arch }}.tar.gz" .
+          # The bare binary, named for the updater; compressed by the upload job.
+          cp staging/rsvi "dist/rsvi_${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v7
         with:
           name: rsvi-linux-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: dist/*
           if-no-files-found: error
 
   # macOS: the standard toolchain, linked against the system libraries.
@@ -148,11 +152,13 @@ jobs:
           mkdir -p staging dist
           cp target/${{ matrix.target }}/release/rsvi README.md LICENSE staging/
           tar -C staging -czf "dist/rsvi-${TAG}-macos-${{ matrix.arch }}.tar.gz" .
+          # The bare binary, named for the updater; compressed by the upload job.
+          cp staging/rsvi "dist/rsvi_${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v7
         with:
           name: rsvi-macos-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: dist/*
           if-no-files-found: error
 
   # One job uploads every archive with their SHA256SUMS, so the sums are of
@@ -175,10 +181,17 @@ jobs:
             file="rsvi-$TAG-$name.tar.gz"
             test -s "$file" || { echo "::error::missing or empty $file"; exit 1; }
           done
-          sha256sum rsvi-*.tar.gz > SHA256SUMS
+          # The updater's assets: one zstd-compressed binary per target triple.
+          for target in x86_64-unknown-linux-fullrust aarch64-unknown-linux-fullrust \
+              i686-unknown-linux-fullrust armv7-unknown-linux-fullrusteabihf \
+              aarch64-apple-darwin x86_64-apple-darwin; do
+            test -s "rsvi_$target" || { echo "::error::missing or empty rsvi_$target"; exit 1; }
+            zstd -19 -q --rm "rsvi_$target" -o "rsvi_$target.zst"
+          done
+          sha256sum rsvi-*.tar.gz rsvi_*.zst > SHA256SUMS
           cat SHA256SUMS
 
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" dist/rsvi-*.tar.gz dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/rsvi-*.tar.gz dist/rsvi_*.zst dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

@@ -22,6 +22,20 @@ curl -fL "https://github.com/KarpelesLab/rsvi/releases/download/$v/rsvi-$v-linux
 
 `SHA256SUMS` in each release lists the checksums of the archives.
 
+### Updating
+
+A release binary updates itself: run `rsvi --upgrade`, or `:upgrade` inside the
+editor. It asks GitHub for the latest release, downloads the binary built for
+the same target, checks it against the SHA-256 digest GitHub reports for it,
+and replaces the executable in place. A running editor is not restarted; the
+new version is used from the next start. `:upgrade!` (`--upgrade-force`)
+reinstalls the latest release even when it is not newer.
+
+Nothing is checked or downloaded unless you ask. A binary you built yourself
+finds no release for its target and is left alone; `cargo build
+--no-default-features` leaves the updater (and its network code) out
+entirely.
+
 ## Build
 
     cargo build --release
@@ -32,8 +46,9 @@ The terminal layer (raw mode, input decoding, rendering) is written from
 scratch on top of [oscall](https://github.com/KarpelesLab/oscall); there is
 no curses or terminal library underneath. Everything Unicode (segmentation,
 widths, case mapping, character names, collation) comes from
-[intl](https://github.com/KarpelesLab/intlrs). The only other dependency is
-`regex`.
+[intl](https://github.com/KarpelesLab/intlrs). Self-update is
+[rsupd](https://github.com/KarpelesLab/rsupd). The only other direct
+dependency is `regex`.
 
 ## Usage
 
@@ -45,6 +60,7 @@ widths, case mapping, character names, collation) comes from
     -R              open files read-only
     -u file         use this rc file (-u NONE: none)
     -               read text from standard input
+    --upgrade       install the latest release in place of this binary
 
 Type `:help` inside the editor for the command reference.
 

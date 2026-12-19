@@ -7,10 +7,20 @@ description = "A vim-style modal text editor for the terminal. No mouse."
 license = "MIT"
 repository = "https://github.com/KarpelesLab/rsvi"
 
+[features]
+default = ["upgrade"]
+# `:upgrade` / `--upgrade`: self-update from the GitHub Releases. Turn it off
+# (`--no-default-features`) for builds that a package manager keeps up to date.
+upgrade = ["dep:rsupd"]
+
 [dependencies]
 oscall = "0.1.10"
 regex = "1.13.2"
 intl = { version = "0.6.5", default-features = false, features = ["full", "alloc", "segmentation", "case", "names", "collation"] }
+
+# The `github` feature is on rsupd's master but not in a crates.io release yet
+# (it lands in 0.3.7); pinned to that commit until then.
+rsupd = { git = "https://github.com/KarpelesLab/rsupd", rev = "ff5a34aec4243b85157de57a128da78360edf848", features = ["github"], optional = true }
 
 [profile.release]
 lto = true

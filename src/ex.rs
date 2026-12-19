@@ -71,6 +71,7 @@ pub const COMMANDS: &[(&str, usize)] = &[
     ("shell", 2),
     ("file", 1),
     ("update", 2),
+    ("upgrade", 3),
     ("saveas", 3),
     ("next", 1),
     ("previous", 4),
@@ -1653,6 +1654,13 @@ impl Editor {
                 "rsvi {} - a vim-style editor. No mouse.",
                 env!("CARGO_PKG_VERSION")
             )),
+            "upgrade" => {
+                // The check and download block; say so before starting.
+                self.info("Checking for a new release...");
+                self.render();
+                let msg = crate::upgrade::run(bang)?;
+                self.info(msg);
+            }
             "sort" => self.ex_sort(rg, a, bang)?,
             "retab" => self.ex_retab(rg)?,
             "echo" => {

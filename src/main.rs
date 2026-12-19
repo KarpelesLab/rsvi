@@ -15,6 +15,7 @@ mod term;
 #[cfg(test)]
 mod tests;
 mod uni;
+mod upgrade;
 mod vimre;
 
 use editor::Editor;
@@ -33,6 +34,8 @@ Usage: rsvi [options] [file ...]
   -             read text from standard input
   -h, --help    show this help
   --version     show the version
+  --upgrade     install the latest release in place of this binary
+                (--upgrade-force: even if it is not newer)
 
 Type :help inside the editor for a command reference.";
 
@@ -72,6 +75,16 @@ fn main() {
                 println!("rsvi {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
+            "--upgrade" | "--upgrade-force" => match upgrade::run(a == "--upgrade-force") {
+                Ok(msg) => {
+                    println!("{msg}");
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("rsvi: {e}");
+                    std::process::exit(1);
+                }
+            },
             "-R" => readonly = true,
             "-c" => cmds.extend(args.next()),
             "-u" => {

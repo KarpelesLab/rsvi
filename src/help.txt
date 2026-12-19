@@ -70,6 +70,8 @@ rsvi is a vim-style modal editor. Keyboard only: there is no mouse support.
     :set opt  noopt  opt?  opt=val          options (:set shows them all)
     :map :nmap :vmap :imap {lhs} {rhs}      mappings (never recursive); :unmap
     :noh :reg :marks :pwd :cd :source file :syntax on|off :help
+    :upgrade                  install the latest release (used from the next start);
+                              :upgrade! reinstalls it. :up is still :update (write if modified)
 
     Ranges:  %  .  $  N  'a  /pat/  ?pat?  with +N -N, e.g.  :.,$d   :'<,'>s/a/b/g
 
